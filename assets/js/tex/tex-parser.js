@@ -36,6 +36,9 @@ class TexParser {
    * @returns {Object} examData - JSON đề thi hoàn chỉnh
    */
   parse(texContent) {
+    this.tikz = {};         // { 'tikz/<mã>.png': mã TikZ }
+    this.tikzPreamble = '';
+
     // Bước 1: Tiền xử lý — chuẩn hóa nội dung
     const cleaned = this._preprocess(texContent);
 
@@ -107,12 +110,33 @@ class TexParser {
 
     // Bước 6: Cảnh báo cho giáo viên về nội dung chưa hiển thị được
     const warnings = [];
-    const tikz = questions.filter(q => JSON.stringify(q).includes(TexParser.TIKZ_NOTICE));
-    if (tikz.length) {
-      warnings.push(`Hình TikZ chưa vẽ được ở câu ${tikz.map(q => q.displayNumber || q.id).join(', ')}: hãy thay bằng ảnh (\\includegraphics).`);
-    }
+    warnings.push(...this._checkQuestions(questions, cleaned));
 
-    return { meta, sections, questions, answerKey, warnings };
+    return { meta, sections, questions, answerKey, warnings, tikz: this.tikz, tikzPreamble: this.tikzPreamble };
+  }
+
+  /**
+   * Tìm các lỗi soạn đề khiến học sinh bị chấm sai
+   */
+  _checkQuestions(questions, tex) {
+    const out = [];
+    const name = (list) => list.map(q => q.displayNumber || q.id).join(', ');
+    const report = (list, message) => { if (list.length) out.push(`Câu ${name(list)}: ${message}`); };
+
+    const choices = questions.filter(q => q.type === 'choice');
+    const correct = (q) => (q.options || []).filter(o => o.isCorrect).length;
+    report(choices.filter(q => correct(q) === 0), 'chưa đánh dấu đáp án đúng (\\True).');
+    report(choices.filter(q => correct(q) > 1), 'có nhiều hơn một đáp án đúng, máy chỉ nhận một.');
+    report(choices.filter(q => (q.options || []).length !== 4), 'không đủ 4 phương án.');
+    report(questions.filter(q => q.type === 'truefalse' && (q.tfItems || []).length !== 4), 'không đủ 4 ý đúng/sai.');
+    report(questions.filter(q => q.type === 'shortanswer' && !String(q.shortAnswer || '').trim()), 'chưa có đáp án trong \\shortans{}.');
+
+    for (const env of ['ex', 'bt']) {
+      const begins = tex.split(`\\begin{${env}}`).length - 1;
+      const ends = tex.split(`\\end{${env}}`).length - 1;
+      if (begins !== ends) out.push(`Có ${begins} \\begin{${env}} nhưng ${ends} \\end{${env}}: có câu bị mất hoặc dính vào nhau.`);
+    }
+    return out;
   }
 
   /**
@@ -144,6 +168,63 @@ class TexParser {
       // Dòng chỉ có comment: bỏ hẳn
     }
     return out.join('\n');
+  }
+
+  _hash(text) {
+    let a = 0x811c9dc5, b = 5381;
+    for (let i = 0; i < text.length; i++) {
+      a = Math.imul(a ^ text.charCodeAt(i), 0x01000193) >>> 0;
+      b = (Math.imul(b, 33) + text.charCodeAt(i)) >>> 0;
+    }
+    return a.toString(36) + b.toString(36);
+  }
+
+  /** Các khai báo mà hình TikZ cần: thư viện, kiểu nét, màu tự đặt */
+  _extractTikzSetup(tex) {
+    const out = [];
+    for (const m of tex.matchAll(/\\usetikzlibrary\s*\{[^}]*\}|\\definecolor\s*\{[^}]*\}\s*\{[^}]*\}\s*\{[^}]*\}|\\tikzstyle\s*\{[^}]*\}\s*=\s*\[[^\]]*\]/g)) out.push(m[0]);
+    for (const m of tex.matchAll(/\\tikzset\s*(?=\{)/g)) {
+      const body = this._extractBalancedBrace(tex, m.index + m[0].length);
+      if (body) out.push(`\\tikzset{${body}}`);
+    }
+    return out.join('\n');
+  }
+
+  /**
+   * Tìm \lệnh[..]{a}{b}... và thay bằng replace([a, b])
+   */
+  _replaceCommand(tex, name, count, replace) {
+    const re = new RegExp(`\\\\(?:${name})(?![A-Za-z])\\s*(?:\\[[^\\]]*\\]\\s*)*(?=\\{)`);
+    let done = '', rest = tex, m;
+    while ((m = rest.match(re))) {
+      let pos = m.index + m[0].length;
+      const args = [];
+      while (args.length < count) {
+        const gap = rest.slice(pos).match(/^\s*/)[0].length;
+        if (rest[pos + gap] !== '{') break;
+        let depth = 0, end = pos + gap;
+        for (; end < rest.length; end++) {
+          if (rest[end] === '\\') { end++; continue; }
+          if (rest[end] === '{') depth++;
+          else if (rest[end] === '}' && --depth === 0) break;
+        }
+        if (end >= rest.length) break;
+        args.push(rest.slice(pos + gap + 1, end));
+        pos = end + 1;
+      }
+      if (args.length < count) { // thiếu tham số: để nguyên, đi tiếp
+        done += rest.slice(0, m.index + m[0].length);
+        rest = rest.slice(m.index + m[0].length);
+        continue;
+      }
+      done += rest.slice(0, m.index);
+      rest = replace(args) + rest.slice(pos); // có thể còn lệnh lồng bên trong
+    }
+    return done + rest;
+  }
+
+  _unwrapCommand(tex, name, count) {
+    return this._replaceCommand(tex, name, count, args => args[count - 1]);
   }
 
   /**
@@ -182,8 +263,23 @@ class TexParser {
     // Bỏ comment trước tiên để câu đã comment không bị tính là câu hỏi
     s = this._stripComments(s);
 
-    // Hình TikZ chưa vẽ được trên web: hiện ghi chú thay cho mã nguồn
-    s = s.replace(/\\begin\{tikzpicture\}[\s\S]*?\\end\{tikzpicture\}/g, TexParser.TIKZ_NOTICE);
+    // Tài liệu đầy đủ: chỉ đọc phần giữa \begin{document} và \end{document}
+    const start = s.indexOf('\\begin{document}');
+    this.tikzPreamble = this._extractTikzSetup(s);
+    if (start >= 0) {
+      s = s.slice(start + '\\begin{document}'.length);
+      const stop = s.lastIndexOf('\\end{document}');
+      if (stop >= 0) s = s.slice(0, stop);
+    }
+
+    // Hình TikZ: thay bằng ảnh tikz/<mã>.png, Studio sẽ vẽ (TikzRenderer)
+    s = this._unwrapCommand(s, 'resizebox\\*?', 3);
+    s = this._unwrapCommand(s, 'scalebox', 2);
+    s = s.replace(/\\begin\{tikzpicture\}[\s\S]*?\\end\{tikzpicture\}/g, (code) => {
+      const path = `tikz/${this._hash(this.tikzPreamble + code)}.png`;
+      this.tikz[path] = code;
+      return `\\includegraphics{${path}}`;
+    });
 
     s = this._expandImmini(s);
 
@@ -939,6 +1035,71 @@ class TexParser {
       .trim();
   }
 
+  /** Vị trí này có nằm trong công thức $...$ hay không */
+  _insideMath(text, offset) {
+    const before = text.slice(0, offset).replace(/\\[\\$]/g, '');
+    return before.split('$$').length % 2 === 0 ||
+      before.split('$$').join('').split('$').length % 2 === 0 ||
+      before.lastIndexOf('\\[') > before.lastIndexOf('\\]');
+  }
+
+  _renderTable(body) {
+    // Giữ nguyên công thức khi tách ô, vì & và \\ có thể nằm trong công thức
+    const math = [];
+    const text = body.replace(/\$\$[\s\S]*?\$\$|\$(?:\\[\s\S]|[^$\\])*\$/g, m => `\u0001${math.push(m) - 1}\u0001`)
+      .replace(/\\(?:hline|toprule|midrule|bottomrule)\b|\\cline\{[^}]*\}/g, '');
+    const rows = text.split(/\\\\(?:\[[^\]]*\])?/).filter(r => r.trim());
+    const cell = (c) => {
+      const multi = c.match(/^\s*\\multicolumn\{(\d+)\}\{[^}]*\}\{([\s\S]*)\}\s*$/);
+      return multi ? `<td colspan="${multi[1]}">${multi[2].trim()}</td>` : `<td>${c.trim()}</td>`;
+    };
+    const html = rows.map(r => `<tr>${r.split(/(?<!\\)&/).map(cell).join('')}</tr>`).join('');
+    return `<table class="exam-table">${html}</table>`.replace(/\u0001(\d+)\u0001/g, (_, i) => math[i]);
+  }
+
+  /**
+   * Đổi các lệnh định dạng chữ của LaTeX sang HTML, không đụng tới công thức toán
+   */
+  _formatText(input) {
+    const keep = [];
+    const hold = (m) => `\u0002${keep.push(m) - 1}\u0002`;
+    let s = input.replace(/\\\$/g, () => hold('&#36;'))
+      .replace(/\$\$[\s\S]*?\$\$|\$(?:\\[\s\S]|[^$\\])*\$|\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\](?!\])|<exam-img [^>]*><\/exam-img>/g, hold);
+
+    const wrap = (name, open, close) => { s = this._replaceCommand(s, name, 1, ([a]) => `${open}${a}${close}`); };
+    wrap('textbf', '<strong>', '</strong>');
+    wrap('textit|emph|textsl', '<em>', '</em>');
+    wrap('underline|uline', '<u>', '</u>');
+    wrap('textsuperscript', '<sup>', '</sup>');
+    wrap('textsubscript', '<sub>', '</sub>');
+    wrap('fbox|framebox', '<span class="exam-box">', '</span>');
+    wrap('centerline', '<div style="text-align:center">', '</div>');
+    wrap('text|textrm|textnormal|textsf|texttt|textsc|mbox|hbox', '', '');
+    s = this._replaceCommand(s, 'textcolor', 2, ([c, a]) => /^[a-z]+$/i.test(c) ? `<span style="color:${c}">${a}</span>` : a);
+    s = this._replaceCommand(s, 'colorbox|parbox', 2, ([, a]) => a);
+
+    // {\bf ...}, {\itshape ...}
+    const group = (names, tag) => {
+      s = s.replace(new RegExp(`\\{\\s*\\\\(?:${names})(?![A-Za-z])\\s*([^{}]*)\\}`, 'g'), `<${tag}>$1</${tag}>`);
+    };
+    group('bf|bfseries', 'strong');
+    group('it|itshape|sl|em', 'em');
+
+    const symbols = { '%': '%', '&': '&amp;', '#': '#', _: '_', '{': '&#123;', '}': '&#125;' };
+    return s
+      .replace(/\\\\\*?(?:[ \t]*\[[\d.]+\s*[a-z]+\])?|\\(?:newline|linebreak|par)(?![A-Za-z])/g, '<br>')
+      .replace(/\\([%&#_{}])/g, (_, c) => symbols[c])
+      .replace(/\\(?:dots|ldots|textellipsis)(?![A-Za-z])\s*/g, '…')
+      .replace(/\\(?:textdegree|degree)(?![A-Za-z])/g, '°')
+      .replace(/\\q?quad(?![A-Za-z])/g, ' ')
+      .replace(/\\[,;:! ]/g, ' ').replace(/~/g, ' ')
+      .replace(/---/g, '—').replace(/--/g, '–').replace(/``/g, '“').replace(/''/g, '”')
+      .replace(/\\(?:bfseries|itshape|bf|it|rm|tiny|scriptsize|footnotesize|small|normalsize|large|Large|LARGE|huge|Huge|indent|smallskip|medskip|bigskip|allowdisplaybreaks|raggedright|boldmath|columnbreak|pagebreak|strut|ignorespaces|displaystyle|selectfont|color\{[^}]*\})(?![A-Za-z])/g, '')
+      .replace(/\{([^{}]*)\}/g, '$1')
+      .replace(/\n[ \t]*\n\s*/g, '<br>')
+      .replace(/\u0002(\d+)\u0002/g, (_, i) => keep[i]);
+  }
+
   /**
    * Làm sạch nội dung LaTeX đầy đủ:
    * - Giữ nguyên math, \textbf, \textit
@@ -956,9 +1117,14 @@ class TexParser {
     // 1.1 Escape < > để trình duyệt không hiểu nhầm $a<b$ là thẻ HTML (các thẻ HTML được tạo ở bước sau)
     s = s.replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-    // 2. Xóa môi trường minipage (giữ nội dung)
-    s = s.replace(/\\begin\{minipage\}(?:\[[^\]]*\])?\{[^}]*\}/g, '');
-    s = s.replace(/\\end\{minipage\}/g, '');
+    // 2. Xóa môi trường chỉ dùng để dàn trang (giữ nội dung)
+    s = s.replace(/\\begin\{minipage\}(?:\[[^\]]*\])*\{[^}]*\}/g, '');
+    s = s.replace(/\\begin\{multicols\*?\}\{[^}]*\}/g, '');
+    s = s.replace(/\\(?:begin|end)\{(?:minipage|multicols\*?|figure|table|flushleft|flushright)\}(?:\[[^\]]*\])?/g, '');
+
+    // 2.1 Bảng
+    s = s.replace(/\\begin\{tabular\}(?:\[[^\]]*\])?\{(?:[^{}]|\{[^{}]*\})*\}([\s\S]*?)\\end\{tabular\}/g,
+      (all, body, offset, whole) => this._insideMath(whole, offset) ? all : this._renderTable(body));
 
     // 3. Hình nằm trong nội dung: đánh dấu vị trí, TexRenderer sẽ thay bằng ảnh thật
     s = s.replace(/\\includegraphics\s*(?:\[[^\]]*\])?\s*\{([^}]+)\}/g,
@@ -968,6 +1134,19 @@ class TexParser {
     s = s.replace(/\\begin\{itemchoice\}([\s\S]*?)\\end\{itemchoice\}/g, (_, inner) => {
       const items = inner.split(/\\item\b/).map(x => x.trim()).filter(Boolean);
       return `<div class="loigiai-itemchoice">${items.map(it => `<div class="loigiai-row">• ${it}</div>`).join('\n')}</div>`;
+    });
+
+    // 4.1 Danh sách đánh số a), 1)...
+    s = s.replace(/\\begin\{enumerate\}(?:\[([^\]]*)\])?([\s\S]*?)\\end\{enumerate\}/g, (_, label, inner) => {
+      const pattern = (label || '1.').split(',')[0].replace(/label\s*=\s*/, '').replace(/\\(alph|Alph|arabic|roman|Roman)\*?/g,
+        (m, k) => ({ alph: 'a', Alph: 'A', arabic: '1', roman: 'i', Roman: 'I' })[k]).replace(/\\[a-z]+|[{}]/g, '');
+      const key = pattern.match(/[aA1iI]/)?.[0] || '1';
+      const roman = (i) => ['i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix', 'x'][i] || String(i + 1);
+      const num = (i) => ({
+        a: String.fromCharCode(97 + i), A: String.fromCharCode(65 + i), 1: String(i + 1), i: roman(i), I: roman(i).toUpperCase()
+      })[key];
+      return inner.split(/\\item\b/).slice(1)
+        .map((it, i) => `<div class="exam-enum-item">${pattern.replace(key, num(i))} ${it.trim()}</div>`).join('');
     });
 
     // 5. Chuyển đổi môi trường itemize thành danh sách HTML
@@ -986,14 +1165,8 @@ class TexParser {
     // 7. Thay thế bất kỳ \item nào còn lại thành dấu bullet •
     s = s.replace(/\\item\s*/g, '• ');
 
-    // 8. Chuyển đổi \\ ngoài công thức toán ($...$, $$...$$) thành <br>
-    const tokens = s.split(/(\$\$[\s\S]*?\$\$|\$[^$]*?\$)/g);
-    for (let i = 0; i < tokens.length; i++) {
-      if (i % 2 === 0) {
-        tokens[i] = tokens[i].replace(/\\\\/g, '<br>');
-      }
-    }
-    s = tokens.join('');
+    // 8. Định dạng chữ ngoài công thức toán
+    s = this._formatText(s);
 
     // 9. Xóa các lệnh layout
     s = s.replace(/\\vspace\*?\{[^}]*\}/g, '');
@@ -1006,12 +1179,11 @@ class TexParser {
     // 10. Chuẩn hóa khoảng trắng
     s = s.replace(/[ \t]+/g, ' ');
     s = s.replace(/\n{3,}/g, '\n\n');
+    s = s.replace(/^(?:\s|<br>)+|(?:\s|<br>)+$/g, '');
 
-    return s.trim();
+    return s;
   }
 }
-
-TexParser.TIKZ_NOTICE = '[Hình TikZ chưa hiển thị được]';
 
 // ================================================================
 // Export cho trình duyệt (window) và Node.js (module)

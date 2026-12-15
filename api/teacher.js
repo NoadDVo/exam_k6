@@ -1,6 +1,7 @@
 /**
  * API cho giáo viên: đăng nhập, quản lý đề, xem bài nộp, chấm tự luận
  */
+const crypto = require('crypto');
 const { rest, auth, DbError } = require('./_lib/db');
 const { ApiError, route } = require('./_lib/http');
 const X = require('./_lib/exam');
@@ -66,6 +67,24 @@ const cleanExam = (input, me) => {
   return { code, data, images: X.Exams.pickImages(data, images || {}) };
 };
 
+// ---------- Lớp học ----------
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+const ownClass = async (id, me) => {
+  const [row] = UUID.test(String(id || '')) ? await rest('GET', 'classes', { id: `eq.${id}`, owner: `eq.${me.email}` }) : [];
+  if (!row) throw new ApiError(404, 'not_found', 'Không tìm thấy lớp này trong tài khoản của bạn.');
+  return row;
+};
+
+/** Chỉ giữ những lớp thuộc về chính giáo viên này */
+const cleanClassIds = async (ids, me) => {
+  const list = [...new Set(Array.isArray(ids) ? ids.map(String).filter(id => UUID.test(id)) : [])].slice(0, 50);
+  if (!list.length) return [];
+  return (await rest('GET', 'classes', { owner: `eq.${me.email}`, id: `in.(${list.join(',')})`, select: 'id' })).map(c => c.id);
+};
+
+const cleanText = (v, max) => String(v ?? '').normalize('NFC').replace(/[\u0000-\u001f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+
 const countAttempts = async (code) => (await rest('GET', 'attempts', { exam_code: `eq.${code}`, select: 'id' })).length;
 
 // ---------- Bài nộp ----------
@@ -78,7 +97,7 @@ const ownAttempt = async (id, me, select = '*') => {
 };
 
 const toSubmission = (a) => ({
-  id: a.id, examCode: a.exam_code, examMode: a.mode, studentName: a.student_name, studentClass: a.student_class,
+  id: a.id, studentId: a.student_id, examCode: a.exam_code, examMode: a.mode, studentName: a.student_name, studentClass: a.student_class,
   score: Number(a.score), rawScore: a.result?.rawScore, maxScore: a.result?.maxScore, essayPending: a.result?.essayPending,
   correctCount: a.result?.correctCount, totalCount: a.result?.totalCount, wrongCount: a.result?.wrongCount,
   details: a.result?.details || [], violations: a.violations, isTimeOut: a.is_timeout, submittedAt: a.submitted_at
@@ -111,10 +130,10 @@ module.exports = route({
 
   listExams: withTeacher(async (_, me) => {
     const rows = await rest('GET', 'exams', {
-      owner: `eq.${me.email}`, select: 'code,info,is_active,created_at,config:data->config', order: 'created_at.desc'
+      owner: `eq.${me.email}`, select: 'code,info,is_active,created_at,class_ids,config:data->config', order: 'created_at.desc'
     });
     return { exams: rows.map(r => ({
-      examCode: r.code, config: r.config, examMode: r.info.examMode, isActive: r.is_active,
+      examCode: r.code, config: r.config, examMode: r.info.examMode, isActive: r.is_active, classIds: r.class_ids,
       createdAt: r.created_at, createdBy: me.email, questionCount: r.info.questionCount
     })) };
   }),
@@ -124,10 +143,10 @@ module.exports = route({
     return { exam: { ...row.data, images: row.images, isActive: row.is_active, createdAt: row.created_at } };
   }),
 
-  saveExam: withTeacher(async ({ exam, overwrite }, me) => {
+  saveExam: withTeacher(async ({ exam, overwrite, classIds }, me) => {
     const { code, data, images } = cleanExam(exam, me);
     const [old] = await rest('GET', 'exams', { code: `eq.${code}`, select: 'owner' });
-    const fields = { info: toInfo(data), data, images, is_active: true };
+    const fields = { info: toInfo(data), data, images, is_active: true, class_ids: await cleanClassIds(classIds, me) };
     if (old) {
       if (old.owner !== me.email) throw new ApiError(409, 'code_taken', `Mã ${code} đã có giáo viên khác dùng. Hãy chọn mã khác.`);
       const used = await countAttempts(code);
@@ -145,10 +164,11 @@ module.exports = route({
     return { examCode: code };
   }),
 
-  updateExam: withTeacher(async ({ code, examMode, isActive }, me) => {
+  updateExam: withTeacher(async ({ code, examMode, isActive, classIds }, me) => {
     const row = await ownExam(code, me, 'code,info,data');
     const patch = {};
     if (typeof isActive === 'boolean') patch.is_active = isActive;
+    if (Array.isArray(classIds)) patch.class_ids = await cleanClassIds(classIds, me);
     if (examMode === 'exam' || examMode === 'practice') {
       patch.info = { ...row.info, examMode };
       patch.data = { ...row.data, examMode, config: { ...row.data.config, examMode } };
@@ -163,23 +183,56 @@ module.exports = route({
     return { ok: true };
   }),
 
+  listClasses: withTeacher(async (_, me) => ({
+    classes: await rest('GET', 'classes', { owner: `eq.${me.email}`, select: 'id,name,students', order: 'name.asc' })
+  })),
+
+  saveClass: withTeacher(async ({ id, name, students }, me) => {
+    const title = cleanText(name, 20);
+    if (!title) throw new ApiError(400, 'name', 'Vui lòng nhập tên lớp.');
+    const old = id ? await ownClass(id, me) : null;
+    const known = new Set((old?.students || []).map(s => s.id));
+    const list = [];
+    for (const s of Array.isArray(students) ? students.slice(0, 200) : []) {
+      const studentName = cleanText(s?.name, 80);
+      if (!studentName) continue;
+      const keep = known.delete(s.id); // mỗi mã chỉ dùng cho một em
+      list.push({ id: keep ? s.id : crypto.randomBytes(6).toString('hex'), name: studentName });
+    }
+    if (!list.length) throw new ApiError(400, 'students', 'Danh sách học sinh đang trống.');
+    const [saved] = old
+      ? await rest('PATCH', 'classes', { id: `eq.${old.id}` }, { name: title, students: list })
+      : await rest('POST', 'classes', {}, { owner: me.email, name: title, students: list });
+    return { id: saved.id };
+  }),
+
+  deleteClass: withTeacher(async ({ id }, me) => {
+    const cls = await ownClass(id, me);
+    const used = (await rest('GET', 'exams', { owner: `eq.${me.email}`, select: 'code,class_ids' })).filter(e => e.class_ids.includes(cls.id));
+    if (used.length) throw new ApiError(409, 'in_use', `Lớp ${cls.name} đang gắn với đề ${used.map(e => e.code).join(', ')}. Hãy bỏ gắn lớp ở tab Đề Thi trước.`);
+    await rest('DELETE', 'classes', { id: `eq.${cls.id}`, select: 'id' });
+    return { ok: true };
+  }),
+
   submissions: withTeacher(async ({ code }, me) => {
-    const row = await ownExam(code, me, 'code,data');
+    const row = await ownExam(code, me, 'code,data,class_ids');
     // Thu các bài đã quá giờ mà học sinh không nộp (tắt máy, mất mạng...)
     const limit = new Date(Date.now() - X.GRACE_MS).toISOString();
     const expired = await rest('GET', 'attempts', { exam_code: `eq.${row.code}`, submitted_at: 'is.null', deadline: `lt.${limit}` });
     for (const a of expired) await X.closeAttempt(a, row.data, a.answers, { timeout: true });
 
-    const [done, open] = await Promise.all([
+    const [done, open, classes] = await Promise.all([
       rest('GET', 'attempts', { exam_code: `eq.${row.code}`, submitted_at: 'not.is.null', order: 'submitted_at.asc',
-        select: 'id,exam_code,mode,student_name,student_class,score,result,violations,is_timeout,submitted_at' }),
+        select: 'id,exam_code,mode,student_id,student_name,student_class,score,result,violations,is_timeout,submitted_at' }),
       rest('GET', 'attempts', { exam_code: `eq.${row.code}`, submitted_at: 'is.null', order: 'started_at.asc',
-        select: 'id,mode,student_name,student_class,started_at,deadline,saved_at,violations,token_hash,answers' })
+        select: 'id,mode,student_id,student_name,student_class,started_at,deadline,saved_at,violations,token_hash,answers' }),
+      row.class_ids.length ? rest('GET', 'classes', { id: `in.(${row.class_ids.join(',')})`, select: 'id,name,students', order: 'name.asc' }) : []
     ]);
     return {
+      classes,
       submissions: done.map(toSubmission),
       open: open.map(a => ({
-        id: a.id, examMode: a.mode, studentName: a.student_name, studentClass: a.student_class, startedAt: a.started_at,
+        id: a.id, studentId: a.student_id, examMode: a.mode, studentName: a.student_name, studentClass: a.student_class, startedAt: a.started_at,
         deadline: a.deadline, savedAt: a.saved_at, violations: a.violations, released: a.token_hash === null,
         answered: Object.values(a.answers || {}).filter(v => typeof v === 'string' ? v : Object.keys(v || {}).length).length
       }))

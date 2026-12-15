@@ -43,13 +43,29 @@ create unique index if not exists attempts_one_open_idx
   on public.attempts (exam_code, name_key, class_key) where submitted_at is null;
 create index if not exists attempts_exam_idx on public.attempts (exam_code, submitted_at);
 
+-- Danh sách lớp: students = [{"id": "...", "name": "Nguyễn Văn An"}]
+create table if not exists public.classes (
+  id         uuid primary key default gen_random_uuid(),
+  owner      text not null references public.teachers(email) on update cascade,
+  name       text not null,
+  students   jsonb not null default '[]'::jsonb,
+  created_at timestamptz not null default now()
+);
+create index if not exists classes_owner_idx on public.classes (owner, name);
+
+-- Đề gắn với lớp nào thì học sinh chọn tên trong danh sách lớp đó; rỗng = học sinh tự gõ tên
+alter table public.exams    add column if not exists class_ids  jsonb not null default '[]'::jsonb;
+alter table public.attempts add column if not exists class_id   uuid;
+alter table public.attempts add column if not exists student_id text;
+
 -- Trình duyệt không được truy cập trực tiếp: chỉ máy chủ (secret key) đọc và ghi.
 alter table public.teachers enable row level security;
 alter table public.exams    enable row level security;
 alter table public.attempts enable row level security;
-revoke all on public.teachers, public.exams, public.attempts from anon, authenticated;
+alter table public.classes  enable row level security;
+revoke all on public.teachers, public.exams, public.attempts, public.classes from anon, authenticated;
 grant usage on schema public to service_role;
-grant select, insert, update, delete on public.teachers, public.exams, public.attempts to service_role;
+grant select, insert, update, delete on public.teachers, public.exams, public.attempts, public.classes to service_role;
 
 -- Thêm giáo viên: email phải trùng với tài khoản tạo ở Authentication > Users.
 -- insert into public.teachers (email, name) values ('ban@gmail.com', 'Thầy NoadDVo');

@@ -926,6 +926,12 @@ class TexRenderer {
       if (stored) src = stored;
     }
 
+    // 3.1 Hình TikZ chưa có ảnh: Studio đang vẽ hoặc mã hình có lỗi
+    if (src === rawPath && rawPath.startsWith('tikz/')) {
+      const message = opts.tikzErrors?.[rawPath] ? `Hình TikZ có lỗi: ${opts.tikzErrors[rawPath]}` : 'Đang vẽ hình TikZ...';
+      return `<div class="tikz-pending">${this._escape(message)}</div>`;
+    }
+
     // 4. Nếu không phải Data URL / URL đầy đủ, chuẩn hóa đường dẫn tương đối
     if (!src.startsWith('data:') && !src.startsWith('blob:') && !src.startsWith('http://') && !src.startsWith('https://')) {
       if (opts.imageBasePath) {

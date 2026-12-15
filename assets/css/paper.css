@@ -1580,3 +1580,10 @@
 }
 
 
+
+/* Bảng, danh sách và hình lấy từ LaTeX */
+.exam-table { border-collapse: collapse; margin: 8px auto; max-width: 100%; }
+.exam-table td { border: 1px solid currentColor; padding: 4px 10px; text-align: center; }
+.exam-enum-item { margin: 4px 0 4px 1.2em; }
+.exam-box { border: 1px solid currentColor; padding: 1px 5px; }
+.tikz-pending { border: 2px dashed #94a3b8; border-radius: 8px; color: #64748b; font-size: 13px; padding: 18px; margin: 10px 0; text-align: center; }

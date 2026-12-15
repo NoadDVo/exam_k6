@@ -39,6 +39,12 @@ const KatexRenderer = (() => {
                 // Ký hiệu chia hết
                 '\\divides': '\\mid',
                 // Tập hợp
+                '\\heva': '\\left\\{\\begin{aligned}#1\\end{aligned}\\right.',
+                '\\hoac': '\\left[\\begin{aligned}#1\\end{aligned}\\right.',
+                '\\vv': '\\overrightarrow{#1}',
+                '\\wideparen': '\\overset{\\frown}{#1}',
+                '\\arc': '\\overset{\\frown}{#1}',
+                '\\degree': '^\\circ',
                 '\\UC': '\\text{ƯC}',
                 '\\BC': '\\text{BC}',
                 '\\UCLN': '\\text{ƯCLN}',

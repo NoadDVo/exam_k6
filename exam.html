@@ -64,6 +64,25 @@
             user-select: text !important;
         }
 
+        /* ÔN LUYỆN: cho phép bôi đen, hiện kết quả từng câu */
+        body.practice-mode, body.practice-mode .exam-paper {
+            -webkit-user-select: text !important;
+            user-select: text !important;
+        }
+        .practice-bar { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+        .practice-feedback { flex-basis: 100%; border: 2px solid #cbd5e1; border-radius: 12px; padding: 10px 14px; background: #f8fafc; font-size: 15px; }
+        .practice-feedback.ok { border-color: #059669; background: #ecfdf5; }
+        .practice-feedback.no { border-color: #dc2626; background: #fef2f2; }
+        .practice-verdict { font-weight: 800; }
+        .practice-verdict.ok { color: #047857; }
+        .practice-verdict.no { color: #b91c1c; }
+        .practice-solution { margin-top: 6px; }
+        .practice-done .choice-item, .practice-done .tf-item, .practice-busy { pointer-events: none; }
+        .choice-item.practice-right, .tf-item.practice-right { background: #d1fae5 !important; border-color: #059669 !important; }
+        .choice-item.practice-wrong, .tf-item.practice-wrong { background: #fee2e2 !important; border-color: #dc2626 !important; }
+        .palette-item.practice-right { background: #6ee7b7 !important; color: #000 !important; }
+        .palette-item.practice-wrong { background: #fca5a5 !important; color: #000 !important; }
+
         /* Lớp phủ làm mờ chống chụp màn hình / Snipping Tool */
         .privacy-blur {
             filter: blur(28px) grayscale(90%) !important;
@@ -287,7 +306,7 @@
                     Xác Nhận Vào Phòng Thi
                 </h2>
                 <p class="text-xs font-bold text-neutral-600 mt-1">
-                    Vui lòng điền thông tin của bạn để bắt đầu tính giờ làm bài
+                    Xác nhận thông tin của bạn để bắt đầu làm bài
                 </p>
             </div>
 
@@ -320,7 +339,7 @@
             </div>
 
             <!-- Form Inputs -->
-            <div class="space-y-3.5">
+            <div class="space-y-3.5" id="entryTyped">
                 <div>
                     <label class="font-typewriter text-xs font-black text-black uppercase block mb-1">
                         Họ và tên thí sinh <span class="text-rose-600">*</span>
@@ -339,6 +358,18 @@
                         placeholder="Ví dụ: 6A1"
                         autocomplete="off"
                         onkeydown="if(event.key==='Enter') ExamRunner.startExamFromEntry()">
+                </div>
+            </div>
+
+            <!-- Chọn từ danh sách lớp (khi giáo viên đã gắn lớp cho đề) -->
+            <div class="space-y-3.5 hidden" id="entryRoster">
+                <div>
+                    <label for="entryClassSelect" class="font-typewriter text-xs font-black text-black uppercase block mb-1">Lớp</label>
+                    <select id="entryClassSelect" class="neo-select w-full"></select>
+                </div>
+                <div>
+                    <label for="entryNameSelect" class="font-typewriter text-xs font-black text-black uppercase block mb-1">Họ và tên</label>
+                    <select id="entryNameSelect" class="neo-select w-full"></select>
                 </div>
             </div>
 
@@ -505,6 +536,10 @@
                     <i data-lucide="book-open-check" class="w-4 h-4"></i>
                     <span>Xem Đáp Án Chi Tiết & Lời Giải</span>
                 </button>
+                <button id="resRedoBtn" onclick="ExamRunner.redoWrong()" class="hidden neo-btn neo-btn-pink w-full sm:w-auto py-3 px-6 text-sm uppercase tracking-wider">
+                    <i data-lucide="rotate-ccw" class="w-4 h-4"></i>
+                    <span>Làm lại câu sai</span>
+                </button>
                 <button onclick="ExamRunner.startNewStudent()" class="neo-btn neo-btn-mint w-full sm:w-auto py-3 px-6 text-sm uppercase tracking-wider" title="Thí sinh khác vào làm bài thi này">
                     <i data-lucide="user-plus" class="w-4 h-4"></i>
                     <span>Thí Sinh Khác Vào Thi</span>
@@ -562,7 +597,6 @@
     </section>
 
     <!-- Core Scripts -->
-    <script src="assets/js/core/default-exam.js"></script>
     <script src="assets/js/core/storage.js"></script>
     <script src="assets/js/core/api-client.js"></script>
     <script src="assets/js/utils/katex-render.js"></script>

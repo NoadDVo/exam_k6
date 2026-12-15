@@ -45,7 +45,23 @@ Mở `https://<ten-trang>/api/status`. Thấy `{"configured":true}` là Vercel �
 3. Trên Studio, mở **Thống Kê**: phải thấy tên trong mục **Đang làm bài**.
 4. Nộp bài trên điện thoại, kiểm tra điểm trên Studio.
 
-Mã 123456 cũng phải có trên máy chủ thì học sinh mới vào được.
+## Danh sách lớp
+
+1. Tab **Lớp** > **Thêm lớp**: nhập tên lớp, dán danh sách họ tên (dán thẳng từ Excel được).
+2. Khi tạo đề, tích lớp được làm. Với đề đã tạo, bấm **Gắn lớp** ở tab Đề Thi.
+3. Học sinh chọn tên có sẵn. Tab Thống Kê hiện các em chưa làm.
+
+Ai có mã đề đều xem được họ tên trong các lớp đã gắn. Đóng phòng thi khi không dùng nữa.
+
+## Ôn luyện
+
+Chọn **Chế độ ôn tập** khi tạo đề. Không giới hạn giờ, biết đúng sai sau từng câu, nộp xong làm lại được riêng các câu sai.
+
+## LaTeX
+
+- **Tải LaTeX** trong Studio cho tài liệu đầy đủ, biên dịch được bằng pdfLaTeX hoặc XeLaTeX. Có hình thì là file .zip: giải nén rồi biên dịch, hoặc tải thẳng lên Overleaf.
+- Nút **Hiện đáp án / Ẩn đáp án** quyết định bản tải về có lời giải hay không.
+- Hình TikZ được vẽ ngay trong Studio. Chưa hỗ trợ `tkz-euclide` và `tkz-tab`: hãy xuất thành ảnh rồi chèn.
 
 ## Khi tổ chức thi
 

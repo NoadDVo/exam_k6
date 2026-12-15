@@ -233,7 +233,6 @@
     </div>
 
     <!-- Scripts -->
-    <script src="assets/js/core/default-exam.js"></script>
     <script src="assets/js/core/storage.js"></script>
     <script src="assets/js/core/api-client.js"></script>
 
@@ -359,17 +358,18 @@
             const id = document.getElementById('studentId')?.value.trim() || '';
 
             if (!code) return showToast('Vui lòng nhập mã đề thi (chỉ gồm các chữ số)!', 'error');
-            if (!name) return showToast('Vui lòng nhập họ và tên!', 'error');
-
             // Kiểm tra mã đề thi
             try {
                 if (await Api.mode() === 'server') {
-                    await Api.student('info', { code });
+                    const info = await Api.student('info', { code });
+                    // Đề có danh sách lớp: học sinh chọn tên ở bước sau, không cần gõ
+                    if (!info.classes?.length && !name) return showToast('Vui lòng nhập họ và tên!', 'error');
                     return enterExam();
                 }
             } catch (err) {
                 return showToast(err.message, 'error');
             }
+            if (!name) return showToast('Vui lòng nhập họ và tên!', 'error');
             const exam = Storage.Exams.getByCode(code);
             if (!exam) return showToast(`Không tìm thấy đề thi "${code}"! Kiểm tra lại mã.`, 'error');
             if (!exam.isActive) return showToast('Đề thi này hiện không hoạt động.', 'error');

@@ -620,6 +620,17 @@ const Storage = (() => {
         },
 
         /**
+         * Ôn luyện: chấm riêng một câu, kèm đáp án và lời giải nếu giáo viên cho xem
+         */
+        checkQuestion: (exam, questionId, answer) => {
+            const question = (exam.questions || []).find(q => String(q.id) === String(questionId));
+            if (!question) throw new Error('Không tìm thấy câu hỏi.');
+            const { details } = Submissions.calculateScore({ questions: [question] }, { [question.id]: answer });
+            const canSee = exam.config?.showAnswers !== false;
+            return { isCorrect: details[0].isCorrect, ...(canSee ? { question } : {}) };
+        },
+
+        /**
          * Tính điểm tự động cho câu TN, Đúng/Sai, Trả lời ngắn
          */
         calculateScore: (exam, answers = {}) => {
