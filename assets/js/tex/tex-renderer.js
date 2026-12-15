@@ -99,7 +99,15 @@ class TexRenderer {
 
     html += '</div>'; // .exam-paper
 
-    return html;
+    return this.resolveInlineImages(html, opts);
+  }
+
+  /**
+   * Thay các vị trí hình <exam-img> (hình thứ hai trở đi, hình trong phương án / lời giải) bằng ảnh thật
+   */
+  resolveInlineImages(html, opts = {}) {
+    return html.replace(/<exam-img data-path="([^"]*)"><\/exam-img>/g,
+      (_, path) => this._renderImage(path.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>'), opts));
   }
 
   // ==============================================================
@@ -384,7 +392,8 @@ class TexRenderer {
     // Chế độ exam: ô nhập liệu thông minh theo loại câu (Phân số 2 ô, Lũy thừa, Có sẵn đơn vị, hoặc Phím nhanh)
     let answerInputHtml = '';
     if (opts.mode === 'exam') {
-      const widget = this._getShortAnswerType(question);
+      // Khi thi qua máy chủ, kiểu ô nhập do máy chủ gửi kèm (đáp án không có trên máy học sinh)
+      const widget = question.answerType || this._getShortAnswerType(question);
 
       if (widget.type === 'fraction') {
         answerInputHtml = `
@@ -548,7 +557,7 @@ class TexRenderer {
     }
 
     // Format hiển thị đáp án đẹp cho câu trả lời ngắn (tự bọc $ nếu chứa công thức để KaTeX render chuẩn)
-    let formattedAnswer = String(question.shortAnswer || '').trim();
+    let formattedAnswer = this._escape(String(question.shortAnswer || '').trim());
     if (formattedAnswer) {
       if (!formattedAnswer.startsWith('$') && (/(\\[a-zA-Z]+|[\\^_{}]|m\^2|cm\^2|\/)/.test(formattedAnswer))) {
         formattedAnswer = `$${formattedAnswer}$`;
@@ -649,7 +658,9 @@ class TexRenderer {
     ${imageHtml}
   </div>` : ''}
   <div class="essay-parts">
-    ${partsHtml || '<div class="essay-answer-lines essay-answer-lines-long"></div>'}
+    ${partsHtml || (opts.mode === 'exam'
+      ? `<textarea class="essay-answer-textarea" data-question-id="${question.id}" data-part="a" placeholder="Nhập bài làm..." rows="8"></textarea>`
+      : '<div class="essay-answer-lines essay-answer-lines-long"></div>')}
   </div>
   ${solutionPartsHtml}
 </div>
@@ -789,7 +800,7 @@ class TexRenderer {
       part1Qs.forEach((q, idx) => {
         const answer = answerKey.part1[idx] || '?';
         html += `<div class="answer-key-cell">
-      <span class="ak-question">Câu ${q.id}</span>
+      <span class="ak-question">Câu ${q.displayNumber || q.id}</span>
       <span class="ak-answer">${answer}</span>
     </div>`;
       });
@@ -818,7 +829,7 @@ class TexRenderer {
           const cls  = val === undefined ? '' : (val ? 'tf-true' : 'tf-false');
           return `<td class="${cls}">${icon}</td>`;
         }).join('');
-        html += `<tr><td>Câu ${q.id}</td>${cells}</tr>`;
+        html += `<tr><td>Câu ${q.displayNumber || q.id}</td>${cells}</tr>`;
       });
 
       html += '</tbody></table></div>';
@@ -834,7 +845,7 @@ class TexRenderer {
       part3Qs.forEach((q, idx) => {
         const answer = answerKey.part3[idx] || '?';
         html += `<div class="answer-key-cell">
-      <span class="ak-question">Câu ${q.id}</span>
+      <span class="ak-question">Câu ${q.displayNumber || q.id}</span>
       <span class="ak-answer">${this._escape(answer)}</span>
     </div>`;
       });
@@ -960,7 +971,7 @@ class TexRenderer {
     if (!options || options.length === 0) return false;
     return options.every(opt => {
       // Đếm ký tự sau khi bỏ LaTeX commands
-      const plain = opt.text.replace(/\$[^$]*\$/g, 'XX').length;
+      const plain = opt.text.replace(/\$[^$]*\$/g, 'XX').replace(/<[^>]*>/g, '').length;
       return plain <= 40;
     });
   }

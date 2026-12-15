@@ -235,6 +235,7 @@
     <!-- Scripts -->
     <script src="assets/js/core/default-exam.js"></script>
     <script src="assets/js/core/storage.js"></script>
+    <script src="assets/js/core/api-client.js"></script>
 
     <script>
         // ============================================================
@@ -254,10 +255,15 @@
         /**
          * Kiểm tra nếu đã đăng nhập → chuyển thẳng vào studio
          */
-        function checkAutoLogin() {
+        async function checkAutoLogin() {
             const user = Storage.Auth.getCurrentUser();
-            if (user && user.role === 'teacher') {
+            if (!user || user.role !== 'teacher') return;
+            try {
+                // Có máy chủ thì máy chủ quyết định còn đăng nhập hay không
+                if (await Api.mode() === 'server') await Api.teacher('me');
                 window.location.href = 'studio.html';
+            } catch (err) {
+                if (err.status === 401) Storage.Auth.logout();
             }
         }
 
@@ -292,8 +298,18 @@
 
             showToast('Đang xác thực thông tin...', 'info');
 
-            // Gọi hàm login kiểm tra SHA-256 hash từ data/teachers.json
-            const result = await Storage.Auth.login(email, password);
+            let result;
+            try {
+                if (await Api.mode() === 'server') {
+                    const { user } = await Api.teacher('login', { email, password });
+                    Storage.Auth.setServerUser(user);
+                    result = { success: true, user };
+                } else {
+                    result = await Storage.Auth.login(email, password);
+                }
+            } catch (err) {
+                return showToast(err.message, 'error');
+            }
             if (!result.success) {
                 return showToast(result.message, 'error');
             }
@@ -336,7 +352,7 @@
         // ============================================================
         // STUDENT ENTRANCE
         // ============================================================
-        function handleStudentEnter() {
+        async function handleStudentEnter() {
             const code = document.getElementById('examCode').value.replace(/[^0-9]/g, '').trim();
             const name = document.getElementById('studentName').value.trim();
             const cls = document.getElementById('studentClass').value.trim();
@@ -346,23 +362,33 @@
             if (!name) return showToast('Vui lòng nhập họ và tên!', 'error');
 
             // Kiểm tra mã đề thi
+            try {
+                if (await Api.mode() === 'server') {
+                    await Api.student('info', { code });
+                    return enterExam();
+                }
+            } catch (err) {
+                return showToast(err.message, 'error');
+            }
             const exam = Storage.Exams.getByCode(code);
             if (!exam) return showToast(`Không tìm thấy đề thi "${code}"! Kiểm tra lại mã.`, 'error');
             if (!exam.isActive) return showToast('Đề thi này hiện không hoạt động.', 'error');
 
-            // Lưu session học sinh
-            Storage.Session.save({
-                examCode: code,
-                studentName: name,
-                studentClass: cls,
-                studentId: id,
-                startTime: new Date().toISOString(),
-            });
+            enterExam();
 
-            showToast('Tìm thấy đề thi! Đang vào phòng thi...', 'success');
-            setTimeout(() => {
-                window.location.href = `exam.html?code=${code}`;
-            }, 600);
+            function enterExam() {
+                // Lưu tên, lớp để điền sẵn ở phòng thi. Đang làm dở đúng đề này thì giữ nguyên phiên cũ.
+                const old = Storage.Session.get();
+                const same = old && old.studentId && String(old.examCode) === code &&
+                    (old.studentName || '').trim().toLowerCase() === name.toLowerCase();
+                if (!same) {
+                    Storage.Session.save({ examCode: code, studentName: name, studentClass: cls, studentId: id });
+                }
+                showToast('Tìm thấy đề thi! Đang vào phòng thi...', 'success');
+                setTimeout(() => {
+                    window.location.href = `exam.html?code=${code}`;
+                }, 600);
+            }
         }
 
         // ============================================================

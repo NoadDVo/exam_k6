@@ -1,0 +1,63 @@
+# Cài máy chủ cho phòng thi
+
+Cần làm một lần, khoảng 15 phút. Trước khi cài xong, trang vẫn chạy như cũ (chỉ trong một trình duyệt) và tab Đề Thi hiện khung báo đỏ.
+
+## 1. Tạo cơ sở dữ liệu trên Supabase
+
+1. Vào https://supabase.com, tạo tài khoản và một project mới. Chọn khu vực **Singapore**.
+2. Mở **SQL Editor**, dán toàn bộ file `supabase/schema.sql`, bấm **Run**.
+
+## 2. Tạo tài khoản giáo viên
+
+1. Mở **Authentication > Users > Add user**. Nhập email và mật khẩu mới (từ 12 ký tự, không dùng lại mật khẩu cũ), chọn tự xác nhận email (Auto Confirm).
+2. Trong phần cài đặt đăng nhập của Authentication, tắt cho phép người lạ tự đăng ký (Allow new users to sign up).
+3. Quay lại **SQL Editor**, chạy lệnh sau với đúng email vừa tạo, viết thường:
+
+```sql
+insert into public.teachers (email, name) values
+  ('email-cua-thay@gmail.com', 'Thầy NoadDVo'),
+  ('email-cua-co@gmail.com', 'Cô Phương');
+```
+
+Ai không có trong bảng này thì không vào được Studio, dù có tài khoản.
+
+## 3. Khai báo khóa trên Vercel
+
+Trong project của trang thi trên Vercel, mở **Settings > Environment Variables**, thêm hai biến cho môi trường Production:
+
+| Tên | Giá trị lấy ở Supabase |
+|---|---|
+| `SUPABASE_URL` | Project URL, dạng `https://xxxx.supabase.co` |
+| `SUPABASE_SECRET_KEY` | Secret key, bắt đầu bằng `sb_secret_` (trong Settings > API Keys) |
+
+**Secret key mở được toàn bộ dữ liệu.** Chỉ dán vào Vercel. Không đưa vào file nào trong thư mục dự án, không gửi qua tin nhắn.
+
+## 4. Đưa lên mạng
+
+Commit và đẩy lên GitHub để Vercel triển khai lại. Nếu đã đẩy trước khi thêm hai biến ở bước 3 thì bấm **Redeploy**.
+
+Mở `https://<ten-trang>/api/status`. Thấy `{"configured":true}` là Vercel đã nhận đủ hai biến.
+
+## 5. Thử trước khi cho học sinh thi
+
+1. Đăng nhập bằng email và mật khẩu mới. Nếu tab **Đề Thi** báo có đề cũ, bấm **Đưa lên máy chủ**.
+2. Tạo một đề thử, vào thi bằng điện thoại, làm vài câu.
+3. Trên Studio, mở **Thống Kê**: phải thấy tên trong mục **Đang làm bài**.
+4. Nộp bài trên điện thoại, kiểm tra điểm trên Studio.
+
+Mã 123456 cũng phải có trên máy chủ thì học sinh mới vào được.
+
+## Khi tổ chức thi
+
+- **Học sinh hỏng máy hoặc đổi máy:** Thống Kê > **Cho vào lại**. Học sinh nhập lại đúng họ tên và lớp trên máy mới; bài đã lưu còn nguyên, giờ vẫn tính tiếp.
+- **Cho thi lại:** bấm **Xóa** ở bài của học sinh đó.
+- **Ngừng nhận học sinh mới:** tab Đề Thi, bấm nhãn **Đang mở** để chuyển thành **Đã đóng**.
+- **Hết giờ:** máy chủ nhận bài thêm tối đa 60 giây cho mạng chậm. Sau đó chỉ tính phần đã lưu trước đó.
+- **Học sinh tắt máy bỏ về:** bài được tự thu khi bạn mở Thống Kê sau khi hết giờ.
+
+## Lưu ý
+
+- Gói miễn phí của Supabase tạm dừng project nếu cả tuần hầu như không có ai dùng. Trước ngày thi một hôm, hãy đăng nhập Studio kiểm tra. Nếu bị dừng thì vào Supabase bấm khôi phục; dữ liệu vẫn còn.
+- Học sinh không có mật khẩu nên có thể gõ tên bạn khác. Hãy đối chiếu danh sách **Đang làm bài** với lớp.
+- Không để file `.tex` của đề sắp thi trong thư mục này: file nằm trong trang web thì ai cũng tải được. `de1.tex` đã được loại khỏi Vercel qua `.vercelignore`.
+- File `.github/workflows/deploy.yml` còn đưa trang lên GitHub Pages. Nếu chỉ dùng Vercel, hãy tắt GitHub Pages, vì bản đó không có máy chủ và không áp dụng `.vercelignore`.

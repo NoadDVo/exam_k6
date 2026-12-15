@@ -27,6 +27,7 @@ const Exporter = (() => {
             'Điểm': s.score ?? '',
             'Số câu đúng': s.correctCount ?? '',
             'Tổng số câu': s.totalCount ?? '',
+            'Số lần rời màn hình / vi phạm': s.violations ?? '',
             'Thời gian nộp': s.submittedAt ? new Date(s.submittedAt).toLocaleString('vi-VN') : '',
         }));
 
@@ -40,6 +41,7 @@ const Exporter = (() => {
             { wch: 10 }, // Điểm
             { wch: 15 }, // Số câu đúng
             { wch: 15 }, // Tổng số câu
+            { wch: 26 }, // Vi phạm
             { wch: 22 }, // Thời gian nộp
         ];
 

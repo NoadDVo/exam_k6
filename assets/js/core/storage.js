@@ -28,7 +28,11 @@ const Storage = (() => {
      * @param {string} key - Tên key
      * @param {*} defaultValue - Giá trị mặc định nếu không có
      */
+    // Chế độ máy chủ: đề và bài nộp chỉ giữ trong bộ nhớ trang, nguồn chính là máy chủ
+    let serverData = null;
+
     const get = (key, defaultValue = null) => {
+        if (serverData && key in serverData) return serverData[key];
         try {
             const item = localStorage.getItem(key);
             return item ? JSON.parse(item) : defaultValue;
@@ -44,6 +48,10 @@ const Storage = (() => {
      * @param {*} value - Giá trị cần lưu
      */
     const set = (key, value) => {
+        if (serverData && key in serverData) {
+            serverData[key] = value;
+            return true;
+        }
         try {
             localStorage.setItem(key, JSON.stringify(value));
             return true;
@@ -214,12 +222,24 @@ const Storage = (() => {
         /**
          * Kiểm tra đã đăng nhập chưa
          */
+        /** Ghi nhận giáo viên đã được MÁY CHỦ xác thực (chỉ để hiển thị tên) */
+        setServerUser: (user) => set(KEYS.AUTH_USER, user),
+
         isLoggedIn: () => !!get(KEYS.AUTH_USER, null),
     };
 
     // ============================================================
     // EXAMS (Đề thi)
     // ============================================================
+
+    const DEFAULT_EXAM_CODE = '123456';
+
+    /**
+     * Bản sao đề mẫu do phiên bản cũ tự lưu dưới một mã phòng bất kỳ (kể cả mã gõ sai).
+     * Đề do giáo viên tạo luôn có createdBy nên không bị nhận nhầm.
+     */
+    const isAutoCopiedDefault = (exam) =>
+        Boolean(exam && !exam.createdBy && exam.meta?.code === DEFAULT_EXAM_CODE);
 
     const Exams = {
         /**
@@ -236,16 +256,17 @@ const Storage = (() => {
             if (!codeStr) return null;
 
             // 1. So khớp trực tiếp
-            if (exams[codeStr]) return exams[codeStr];
+            if (exams[codeStr] && !isAutoCopiedDefault(exams[codeStr])) return exams[codeStr];
 
             // 2. So khớp không phân biệt hoa thường hoặc khoảng trắng
             for (const [key, ex] of Object.entries(exams)) {
-                if (String(key).trim().toLowerCase() === codeStr.toLowerCase()) {
+                if (String(key).trim().toLowerCase() === codeStr.toLowerCase() && !isAutoCopiedDefault(ex)) {
                     return ex;
                 }
             }
 
-            // 3. Fallback đề mẫu mặc định (de_ontap.tex) tích hợp sẵn cho tab ẩn danh & thiết bị học sinh
+            // 3. Đề mẫu tích hợp sẵn (de_ontap.tex) CHỈ dành cho mã 123456; mã khác coi như không tồn tại
+            if (codeStr !== DEFAULT_EXAM_CODE) return null;
             const def = (typeof window !== 'undefined') ? (window.__DEFAULT_EXAM__ || window.DEFAULT_EXAM) : null;
             if (def) {
                 const fallbackExam = {
@@ -256,7 +277,7 @@ const Storage = (() => {
                     createdAt: def.createdAt || '2026-10-31T08:00:00.000Z',
                     config: {
                         duration: def.config?.duration || def.meta?.duration || 90,
-                        maxAttempts: 1,
+                        maxAttempts: 0,
                         showScore: true,
                         showAnswers: true,
                         shuffleQuestions: false,
@@ -283,12 +304,37 @@ const Storage = (() => {
         get: (examCode) => Exams.getByCode(examCode),
 
         /**
+         * Chỉ giữ những hình thực sự được dùng trong đề
+         */
+        pickImages: (exam, images = {}) => {
+            const text = JSON.stringify(exam.questions || []);
+            const paths = new Set((exam.questions || []).map(q => q.image).filter(Boolean));
+            for (const m of text.matchAll(/data-path=\\"([^"\\]+)\\"/g)) paths.add(m[1]);
+            const out = {};
+            for (const path of paths) {
+                const clean = String(path).trim().replace(/^(?:images|images_deontap)\//, '');
+                const src = [path, clean, `images/${clean}`, `images_deontap/${clean}`].map(k => images[k]).find(Boolean);
+                if (src) out[path] = src;
+            }
+            return out;
+        },
+
+        /**
          * Lưu đề thi mới
          * @param {Object} examData - Dữ liệu đề thi từ TexParser
          * @param {Object} config - Cấu hình kỳ thi (thời gian, cho xem đáp án, v.v.)
          */
         save: (examData, config = {}) => {
+            const exam = Exams.build(examData, config);
             const exams = Exams.getAll();
+            exams[exam.examCode] = exam;
+            return { success: set(KEYS.EXAMS, exams), examCode: exam.examCode, exam };
+        },
+
+        /**
+         * Ghép dữ liệu đề với cấu hình kỳ thi (chưa lưu)
+         */
+        build: (examData, config = {}) => {
             const cfg = config || examData.config || {};
             // Ưu tiên mã do giáo viên nhập > mã từ examData > mã meta > tự sinh số ngẫu nhiên
             const examCode = String(cfg.examCode || examData.examCode || examData.meta?.examCode || generateExamCode()).trim();
@@ -301,10 +347,10 @@ const Storage = (() => {
                 ...(typeof window !== 'undefined' && window.__EXAM_IMAGES__ ? window.__EXAM_IMAGES__ : {})
             };
 
-            const exam = {
+            return {
                 ...examData,
                 examCode,
-                images: Object.keys(attachedImages).length ? attachedImages : (examData.images || {}),
+                images: Exams.pickImages(examData, attachedImages),
                 config: {
                     duration: cfg.duration || 45,
                     maxAttempts: cfg.maxAttempts || 1,
@@ -327,9 +373,6 @@ const Storage = (() => {
                 createdBy: examData.createdBy || Auth.getCurrentUser()?.email || 'anonymous',
                 isActive: true,
             };
-            exams[examCode] = exam;
-            set(KEYS.EXAMS, exams);
-            return { success: true, examCode, exam };
         },
 
         /**
@@ -358,11 +401,11 @@ const Storage = (() => {
         getMyExams: () => {
             const user = Auth.getCurrentUser();
             const exams = Exams.getAll();
-            let list = Object.values(exams);
+            let list = Object.values(exams).filter(e => e.examCode === DEFAULT_EXAM_CODE || !isAutoCopiedDefault(e));
 
             // Nếu chưa có đề nào trong LocalStorage, nạp sẵn đề mẫu 123456
             const def = (typeof window !== 'undefined') ? (window.__DEFAULT_EXAM__ || window.DEFAULT_EXAM) : null;
-            if (list.length === 0 && def) {
+            if (!serverData && list.length === 0 && def) {
                 const defaultExam = {
                     ...def,
                     examCode: '123456',
@@ -379,6 +422,132 @@ const Storage = (() => {
                 .filter(e => !e.createdBy || e.createdBy.toLowerCase() === user.email.toLowerCase() || user.role === 'admin' || user.email === 'admin@school.edu.vn')
                 .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
         },
+    };
+
+    // ============================================================
+    // SO KHỚP ĐÁP ÁN TRẢ LỜI NGẮN
+    // ============================================================
+
+    // Đơn vị -> [đại lượng, hệ số quy đổi]
+    const UNITS = {
+        mm: ['dài', 0.001], cm: ['dài', 0.01], dm: ['dài', 0.1], m: ['dài', 1], dam: ['dài', 10], hm: ['dài', 100], km: ['dài', 1000],
+        'mm^2': ['diện tích', 1e-6], 'cm^2': ['diện tích', 1e-4], 'dm^2': ['diện tích', 0.01], 'm^2': ['diện tích', 1],
+        'km^2': ['diện tích', 1e6], ha: ['diện tích', 1e4],
+        'mm^3': ['thể tích', 1e-9], 'cm^3': ['thể tích', 1e-6], 'dm^3': ['thể tích', 0.001], 'm^3': ['thể tích', 1],
+        ml: ['thể tích', 1e-6], l: ['thể tích', 0.001], 'lít': ['thể tích', 0.001], lit: ['thể tích', 0.001],
+        mg: ['khối lượng', 1e-6], g: ['khối lượng', 0.001], kg: ['khối lượng', 1], 'yến': ['khối lượng', 10],
+        'tạ': ['khối lượng', 100], 'tấn': ['khối lượng', 1000],
+        'giây': ['thời gian', 1], s: ['thời gian', 1], 'phút': ['thời gian', 60], 'giờ': ['thời gian', 3600], h: ['thời gian', 3600],
+        'ngày': ['thời gian', 86400],
+        '%': ['phần trăm', 1], 'độ': ['góc', 1], '°': ['góc', 1], 'đồng': ['tiền', 1], 'đ': ['tiền', 1]
+    };
+
+    const normalizeAnswer = (value) => {
+        let s = String(value ?? '').normalize('NFC').trim().toLowerCase()
+            .replace(/\$/g, '')
+            .replace(/\{,\}/g, ',')
+            .replace(/\\(?:text|mathrm|textbf|mathbf)\s*\{([^{}]*)\}/g, '$1')
+            .replace(/(\d)\s*\\[dt]?frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g, '$1 $2/$3')
+            .replace(/\\[dt]?frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g, '$1/$2')
+            .replace(/\\(?:left|right)\b/g, '')
+            .replace(/\^\s*\{?\s*\\circ\s*\}?/g, '°')
+            .replace(/\\[,;:! ]|~|\u00a0|\u202f/g, ' ')
+            .replace(/\\%/g, '%')
+            .replace(/\\(?:cdot|times)(?![a-z])|[·•×⋅]/g, '*')
+            .replace(/[−–—]/g, '-')
+            .replace(/²/g, '^2').replace(/³/g, '^3')
+            .replace(/\^\s*\{([^{}]*)\}/g, '^$1')
+            .replace(/\\([{}])/g, '$1')
+            .replace(/\b(mm|cm|dm|km|m)([23])\b/g, '$1^$2')
+            .replace(/\s+/g, ' ').trim();
+        const set = s.match(/^\{(.*)\}$/);
+        return (set ? set[1] : s).trim();
+    };
+
+    /**
+     * Các giá trị có thể của một số. "1.000" là một nghìn theo cách viết Việt Nam;
+     * riêng bài của học sinh, "1.125" còn có thể là số thập phân gõ bằng dấu chấm.
+     */
+    const readNumber = (str, isExpected) => {
+        if (/^\d{1,3}(?: \d{3})+(?:[.,]\d+)?$/.test(str)) return [Number(str.replace(/ /g, '').replace(',', '.'))];
+        if (/^[1-9]\d{0,2}(?:\.\d{3})+(?:,\d+)?$/.test(str)) {
+            const values = [Number(str.replace(/\./g, '').replace(',', '.'))];
+            if (!isExpected && /^\d+\.\d{3}$/.test(str) && !str.endsWith('.000')) values.push(Number(str));
+            return values;
+        }
+        return /^\d+(?:[.,]\d+)?$/.test(str) ? [Number(str.replace(',', '.'))] : [];
+    };
+
+    /**
+     * Tính giá trị biểu thức số đơn giản: số, phân số, hỗn số, tích các lũy thừa
+     */
+    const readValue = (str, isExpected) => {
+        let s = str.trim(), sign = 1;
+        if (/^[-+]/.test(s)) { if (s[0] === '-') sign = -1; s = s.slice(1).trim(); }
+        const mixed = s.match(/^(\d+) (\d+) ?\/ ?(\d+)$/);
+        if (mixed) return Number(mixed[3]) ? [sign * (Number(mixed[1]) + mixed[2] / mixed[3])] : [];
+
+        const product = (part) => part.split('*').reduce((acc, raw) => {
+            const [base, exp, extra] = raw.split('^').map(x => x.trim());
+            if (extra !== undefined || (exp !== undefined && !/^\d{1,3}$/.test(exp))) return [];
+            const values = readNumber(base, isExpected).map(v => exp === undefined ? v : Math.pow(v, Number(exp)));
+            return acc.flatMap(a => values.map(v => a * v));
+        }, [1]);
+
+        const parts = s.split('/');
+        if (parts.length > 2) return [];
+        const top = product(parts[0]);
+        if (parts.length === 1) return top.map(v => sign * v);
+        let denominator = parts[1].trim(), denSign = 1;
+        if (denominator[0] === '-') { denSign = -1; denominator = denominator.slice(1).trim(); }
+        return top.flatMap(a => product(denominator).filter(Boolean).map(b => sign * denSign * a / b));
+    };
+
+    const splitUnit = (str) => {
+        const m = str.match(/^([-+]?[\d][\d\s.,/^*+-]*?)(\s*)((?:\p{L}|%|°)[\p{L}\s%°]*(?:\^[23])?)$/u);
+        if (!m) return { number: str, unit: '' };
+        const unit = m[3].trim();
+        // Chỉ coi là đơn vị nếu quen thuộc, hoặc là một từ viết tách khỏi số ("12 học sinh"); "3x" thì không
+        if (!Object.prototype.hasOwnProperty.call(UNITS, unit) && !(m[2] && unit.length > 1)) return { number: str, unit: '' };
+        return { number: m[1].trim(), unit };
+    };
+
+    const matchSingleAnswer = (given, expected) => {
+        if (!given || !expected) return false;
+        if (given.replace(/\s+/g, '') === expected.replace(/\s+/g, '')) {
+            // "1 12" khác "112"; chỉ bỏ qua khoảng trắng khi không làm dính hai số
+            if (given === expected || !/\d \d/.test(given + '|' + expected)) return true;
+        }
+        const variable = /^([a-z])\s*=\s*/;
+        const gVar = given.match(variable), eVar = expected.match(variable);
+        if (gVar && eVar && gVar[1] !== eVar[1]) return false;
+
+        const g = splitUnit(given.replace(variable, ''));
+        const e = splitUnit(expected.replace(variable, ''));
+        let gFactor = 1, eFactor = 1;
+        if (g.unit && e.unit && g.unit !== e.unit) {
+            const gu = UNITS[g.unit], eu = UNITS[e.unit];
+            if (!gu || !eu || gu[0] !== eu[0]) return false;
+            gFactor = gu[1]; eFactor = eu[1];
+        }
+        const eValues = readValue(e.number, true);
+        return readValue(g.number, false).some(a => eValues.some(b => {
+            const x = a * gFactor, y = b * eFactor;
+            return Math.abs(x - y) <= 1e-9 * Math.max(1e-6, Math.abs(x), Math.abs(y));
+        }));
+    };
+
+    const isShortAnswerMatch = (given, expected) => {
+        const g = normalizeAnswer(given), e = normalizeAnswer(expected);
+        if (!g || !e) return false;
+        if (matchSingleAnswer(g, e)) return true;
+
+        // Danh sách kết quả: ngăn cách bằng ; hoặc , và phải đúng thứ tự
+        const split = (s, sep) => s.split(sep).map(x => x.trim()).filter(Boolean);
+        const same = (a, b) => a.length > 1 && a.length === b.length && b.every((x, i) => matchSingleAnswer(a[i], x));
+        if (!/[;,]/.test(e)) return false;
+        if (e.includes(';') && g.includes(';')) return same(split(g, ';'), split(e, ';'));
+        return same(split(g, /[;,]/), split(e, /[;,]/));
     };
 
     // ============================================================
@@ -412,15 +581,48 @@ const Storage = (() => {
                 submittedAt: new Date().toISOString(),
             };
             all[id] = submission;
-            set(KEYS.SUBMISSIONS, all);
-            return { success: true, id, submission };
+            return { success: set(KEYS.SUBMISSIONS, all), id, submission };
+        },
+
+        /**
+         * Cập nhật một bài nộp (ví dụ sau khi chấm tự luận)
+         */
+        update: (id, updates) => {
+            const all = Submissions.getAll();
+            if (!all[id]) return false;
+            all[id] = { ...all[id], ...updates };
+            return set(KEYS.SUBMISSIONS, all);
+        },
+
+        /**
+         * Đếm số lần một học sinh (cùng họ tên + lớp) đã nộp đề này trên thiết bị hiện tại
+         */
+        countAttempts: (examCode, studentName, studentClass) => {
+            const norm = (s) => String(s || '').trim().replace(/\s+/g, ' ').toLowerCase();
+            return Submissions.getByExam(examCode).filter(s =>
+                norm(s.studentName) === norm(studentName) && norm(s.studentClass) === norm(studentClass)).length;
+        },
+
+        /**
+         * Cộng điểm chi tiết từng câu rồi quy đổi về thang 10
+         */
+        summarizeDetails: (details = []) => {
+            const sum = (key) => details.reduce((t, d) => t + (Number(d[key]) || 0), 0);
+            const round = (x) => Math.round(x * 100) / 100;
+            const rawScore = sum('earnedPoints');
+            const maxScore = sum('maxPoints');
+            return {
+                totalScore: maxScore > 0 ? round(rawScore / maxScore * 10) : 0,
+                rawScore: round(rawScore),
+                maxScore: round(maxScore),
+                essayPending: details.some(d => d.type === 'essay' && !d.graded)
+            };
         },
 
         /**
          * Tính điểm tự động cho câu TN, Đúng/Sai, Trả lời ngắn
          */
         calculateScore: (exam, answers = {}) => {
-            let totalScore = 0;
             let correctCount = 0;
             let totalCount = 0;
             const details = [];
@@ -451,7 +653,6 @@ const Storage = (() => {
                     if (isCorrect) {
                         correctCount++;
                         earnedPoints = maxPoints;
-                        totalScore += earnedPoints;
                     }
                     details.push({
                         questionId: q.id,
@@ -482,7 +683,6 @@ const Storage = (() => {
                     // 1 ý = 0.25 đ, 2 ý = 0.50 đ, 3 ý = 0.75 đ, 4 ý = 1.0 đ
                     const itemPoints = (q.points && tfItems.length) ? (q.points / tfItems.length) : 0.25;
                     earnedPoints = Math.round(numMatched * itemPoints * 100) / 100;
-                    totalScore += earnedPoints;
                     isCorrect = (numMatched === tfItems.length && tfItems.length > 0);
                     if (isCorrect) correctCount++;
 
@@ -502,87 +702,10 @@ const Storage = (() => {
                     const expected = String(q.shortAnswer || '').trim();
                     const given = String(studentAnswer || '').trim();
 
-                    // Thuật toán so khớp thông minh linh hoạt cho học sinh
-                    const isShortAnswerMatch = (g, e) => {
-                        if (!g || !e) return false;
-                        const norm = (s) => String(s)
-                            .trim()
-                            .toLowerCase()
-                            .replace(/\\text\s*\{([^}]*)\}/g, '$1')
-                            .replace(/\\mathrm\s*\{([^}]*)\}/g, '$1')
-                            .replace(/\\dfrac\s*\{([^}]*)\}\{([^}]*)\}/g, '$1/$2')
-                            .replace(/\\frac\s*\{([^}]*)\}\{([^}]*)\}/g, '$1/$2')
-                            .replace(/\\cdot/g, '*')
-                            .replace(/\\times/g, '*')
-                            .replace(/[·•]/g, '*')
-                            .replace(/²/g, '^2')
-                            .replace(/³/g, '^3')
-                            .replace(/\$/g, '')
-                            .trim();
-
-                        const gNorm = norm(g);
-                        const eNorm = norm(e);
-                        if (gNorm === eNorm) return true;
-
-                        // 1. Phân tách danh sách theo ; hoặc ,
-                        if (eNorm.includes(';') || eNorm.includes(',') || gNorm.includes(';') || gNorm.includes(',')) {
-                            const eParts = eNorm.split(/[;,]/).map(x => x.trim()).filter(Boolean);
-                            const gParts = gNorm.split(/[;,]/).map(x => x.trim()).filter(Boolean);
-                            if (eParts.length === gParts.length && eParts.length > 1) {
-                                if (eParts.every((val, idx) => val === gParts[idx])) return true;
-                            }
-                        }
-
-                        // 2. Lược bỏ đơn vị đo (cm, m², cm², ...)
-                        const stripUnit = (str) => str.replace(/\s*(cm\^2|cm²|cm2|cm|m\^2|m²|m2|m|dm|mm|km|kg|g|lit|l)\b/gi, '').trim();
-                        const gNoUnit = stripUnit(gNorm);
-                        const eNoUnit = stripUnit(eNorm);
-                        if (gNoUnit && eNoUnit && gNoUnit === eNoUnit) return true;
-
-                        // 3. Phân số và số thập phân (1/2 <=> 0.5 <=> 0,5)
-                        const parseVal = (str) => {
-                            str = str.replace(',', '.');
-                            if (/^-?\d+\s*\/\s*\d+$/.test(str)) {
-                                const [n, d] = str.split('/').map(Number);
-                                return d !== 0 ? n / d : NaN;
-                            }
-                            if (/^-?\d+(\.\d+)?$/.test(str)) return Number(str);
-                            return NaN;
-                        };
-                        const gVal = parseVal(gNoUnit);
-                        const eVal = parseVal(eNoUnit);
-                        if (!isNaN(gVal) && !isNaN(eVal) && Math.abs(gVal - eVal) < 1e-6) return true;
-
-                        // 4. Lũy thừa ra giá trị số (12^2 <=> 144)
-                        const calcPower = (str) => {
-                            const m = str.match(/^(\d+)\^(\d+)$/);
-                            if (m) return Math.pow(Number(m[1]), Number(m[2]));
-                            return NaN;
-                        };
-                        const gPow = calcPower(gNorm);
-                        const ePow = calcPower(eNorm);
-                        if (!isNaN(gPow) && !isNaN(eVal) && gPow === eVal) return true;
-                        if (!isNaN(ePow) && !isNaN(gVal) && ePow === gVal) return true;
-
-                        // 5. Tích lũy thừa (2^2 * 3^2 <=> 3^2 * 2^2 <=> 36)
-                        if (eNorm.includes('^') && eNorm.includes('*')) {
-                            const cleanProd = (s) => s.replace(/\s+/g, '');
-                            if (cleanProd(gNorm) === cleanProd(eNorm)) return true;
-                            const getFactors = (s) => s.split('*').map(x => x.replace(/\s+/g, '')).filter(Boolean).sort().join('*');
-                            if (getFactors(gNorm) === getFactors(eNorm)) return true;
-                            if (eNorm.replace(/\s+/g, '') === '2^2*3^2') {
-                                if (gNorm === '36' || gNorm === '4*9' || gNorm === '9*4' || cleanProd(gNorm) === '4*9' || cleanProd(gNorm) === '9*4') return true;
-                            }
-                        }
-
-                        return false;
-                    };
-
                     isCorrect = isShortAnswerMatch(given, expected);
                     if (isCorrect) {
                         correctCount++;
                         earnedPoints = maxPoints;
-                        totalScore += earnedPoints;
                     }
                     details.push({
                         questionId: q.id,
@@ -597,7 +720,7 @@ const Storage = (() => {
             });
 
             return {
-                totalScore: Math.round(totalScore * 100) / 100,
+                ...Submissions.summarizeDetails(details),
                 correctCount,
                 totalCount,
                 wrongCount: totalCount - correctCount,
@@ -617,16 +740,22 @@ const Storage = (() => {
         saveDraft: (examCode, studentId, draft) => {
             const key = `draft_${examCode}_${studentId || 'default'}`;
             set(key, draft);
-            if (examCode) {
-                set(`latest_draft_${examCode}`, { studentId, draft, updatedAt: Date.now() });
-            }
         },
         getDraft: (examCode, studentId) => {
-            const specific = get(`draft_${examCode}_${studentId || 'default'}`, null);
-            if (specific) return specific;
-            const latest = get(`latest_draft_${examCode}`, null);
-            if (latest) {
-                return latest.draft || latest;
+            return studentId ? get(`draft_${examCode}_${studentId}`, null) : null;
+        },
+        /**
+         * Tìm bản nháp của đúng học sinh (cùng đề, họ tên, lớp) khi máy vừa có người khác dùng
+         */
+        findDraft: (examCode, studentName, studentClass) => {
+            const norm = (s) => String(s || '').trim().replace(/\s+/g, ' ').toLowerCase();
+            const prefix = `draft_${examCode}_`;
+            for (let i = 0; i < localStorage.length; i++) {
+                const key = localStorage.key(i);
+                if (!key || !key.startsWith(prefix)) continue;
+                const draft = get(key, null);
+                if (draft?.studentId && norm(draft.studentName) === norm(studentName) &&
+                    norm(draft.studentClass) === norm(studentClass)) return draft;
             }
             return null;
         },
@@ -706,7 +835,33 @@ const Storage = (() => {
     // ============================================================
     // PUBLIC API
     // ============================================================
+    /**
+     * Chuyển sang dùng dữ liệu từ máy chủ. Dữ liệu cũ trong trình duyệt được giữ nguyên, không bị xóa.
+     */
+    const useServer = () => {
+        if (!serverData) serverData = { [KEYS.EXAMS]: {}, [KEYS.SUBMISSIONS]: {} };
+    };
+
+    /** Nạp lại danh sách đề / bài nộp nhận từ máy chủ */
+    const setServerExams = (list) => { serverData[KEYS.EXAMS] = Object.fromEntries(list.map(e => [e.examCode, e])); };
+    const setServerSubmissions = (list) => { serverData[KEYS.SUBMISSIONS] = Object.fromEntries(list.map(s => [s.id, s])); };
+
+    /** Đề giáo viên đã tạo trước đây còn nằm trong trình duyệt này */
+    const getBrowserExams = () => {
+        try {
+            return Object.values(JSON.parse(localStorage.getItem(KEYS.EXAMS)) || {})
+                .filter(e => e && e.createdBy && Array.isArray(e.questions) && e.questions.length);
+        } catch (e) {
+            return [];
+        }
+    };
+
     return {
+        useServer,
+        isServer: () => Boolean(serverData),
+        setServerExams,
+        setServerSubmissions,
+        getBrowserExams,
         Auth,
         Exams,
         Submissions,

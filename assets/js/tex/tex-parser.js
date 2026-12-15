@@ -99,10 +99,72 @@ class TexParser {
       sections.sort((a, b) => (order[a.id] || 99) - (order[b.id] || 99));
     }
 
+    // Bước 4.2: Mỗi câu một id riêng (số câu có thể đánh lại từ 1 ở mỗi phần)
+    this._ensureUniqueIds(questions);
+
     // Bước 5: Tổng hợp answer key
     const answerKey = this._buildAnswerKey(questions);
 
-    return { meta, sections, questions, answerKey };
+    // Bước 6: Cảnh báo cho giáo viên về nội dung chưa hiển thị được
+    const warnings = [];
+    const tikz = questions.filter(q => JSON.stringify(q).includes(TexParser.TIKZ_NOTICE));
+    if (tikz.length) {
+      warnings.push(`Hình TikZ chưa vẽ được ở câu ${tikz.map(q => q.displayNumber || q.id).join(', ')}: hãy thay bằng ảnh (\\includegraphics).`);
+    }
+
+    return { meta, sections, questions, answerKey, warnings };
+  }
+
+  /**
+   * Giữ số câu gốc để hiển thị (displayNumber), cấp id mới cho câu bị trùng số
+   */
+  _ensureUniqueIds(questions) {
+    const seen = new Set();
+    let next = Math.max(0, ...questions.map(q => q.id)) + 1;
+    for (const q of questions) {
+      if (seen.has(q.id)) {
+        q.displayNumber = q.id;
+        q.id = next++;
+      }
+      seen.add(q.id);
+    }
+  }
+
+  /**
+   * Bỏ comment LaTeX (% đến hết dòng, trừ \\%). Giữ lại số câu ở dạng \\begin{ex}%Câu N
+   */
+  _stripComments(tex) {
+    const out = [];
+    for (const line of tex.split('\n')) {
+      const m = line.match(/^((?:[^%\\]|\\.)*)%(.*)$/);
+      if (!m) { out.push(line); continue; }
+      const num = /\\begin\{(?:ex|bt)\}\s*(?:\[[^\]]*\])?\s*$/.test(m[1]) && m[2].match(/câu\s*(\d+)/i);
+      if (num) out.push(`${m[1].trimEnd()}%Câu ${num[1]}`);
+      else if (m[1].trim()) out.push(m[1]);
+      // Dòng chỉ có comment: bỏ hẳn
+    }
+    return out.join('\n');
+  }
+
+  /**
+   * \\immini[..]{nội dung}{hình} → nội dung rồi tới hình
+   */
+  _expandImmini(tex) {
+    const re = /\\immini(?:L|R)?\*?\s*(?:\[[^\]]*\]\s*)*(?=\{)/;
+    let s = tex, m;
+    while ((m = s.match(re))) {
+      const start = m.index + m[0].length;
+      const args = this._extractConsecutiveBracedArgs(s.substring(start), 2);
+      if (args.length < 2) { s = s.substring(0, m.index) + s.substring(start); continue; }
+      let end = start;
+      for (let k = 0; k < 2; k++) {
+        while (s[end] !== '{') end++;
+        let depth = 0;
+        do { if (s[end] === '{') depth++; else if (s[end] === '}') depth--; end++; } while (depth > 0 && end < s.length);
+      }
+      s = `${s.substring(0, m.index)}${args[0]}\n${args[1]}\n${s.substring(end)}`;
+    }
+    return s;
   }
 
   // ==============================================================
@@ -110,12 +172,20 @@ class TexParser {
   // ==============================================================
   /**
    * Chuẩn hóa nội dung .tex trước khi parse:
-   * - Giữ nguyên dòng comment LaTeX (% ...) vì chứa số câu
+   * - Bỏ comment LaTeX, chỉ giữ số câu (%Câu N) ngay sau \begin{ex} / \begin{bt}
    * - Xóa các lệnh layout không cần thiết
    * - Chuẩn hóa xuống dòng
    */
   _preprocess(tex) {
-    let s = tex;
+    let s = tex.replace(/\r\n?/g, '\n');
+
+    // Bỏ comment trước tiên để câu đã comment không bị tính là câu hỏi
+    s = this._stripComments(s);
+
+    // Hình TikZ chưa vẽ được trên web: hiện ghi chú thay cho mã nguồn
+    s = s.replace(/\\begin\{tikzpicture\}[\s\S]*?\\end\{tikzpicture\}/g, TexParser.TIKZ_NOTICE);
+
+    s = this._expandImmini(s);
 
     // Xóa \setcounter{ex}{N} — không cần thiết cho parse
     s = s.replace(/\\setcounter\{ex\}\{\d+\}/g, '');
@@ -141,9 +211,6 @@ class TexParser {
 
     // Xóa \dotfill
     s = s.replace(/\\dotfill\{?\}?/g, '……………………………………');
-
-    // Chuẩn hóa xuống dòng
-    s = s.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
 
     return s;
   }
@@ -367,8 +434,8 @@ class TexParser {
     // Tách nội dung câu hỏi khỏi phần \choice/\choiceTF/\shortans
     const content = this._extractQuestionContent(blockContent, type);
 
-    // Extract hình ảnh
-    const image = this._extractImage(blockContent);
+    // Extract hình ảnh chính của câu hỏi (không lấy hình trong lời giải)
+    const image = this._extractQuestionImage(blockContent, content);
 
     // Extract lời giải
     const solution = this._extractSolution(blockContent);
@@ -378,7 +445,7 @@ class TexParser {
       id:       qNumber,
       sectionId,
       type,
-      content:  this._cleanTexContent(content),
+      content:  this._cleanTexContent(this._removeImage(content, image)),
       image,
       solution: solution ? this._cleanTexContent(solution) : null,
       points:   this._getDefaultPoints(type, sections, sectionId),
@@ -466,13 +533,13 @@ class TexParser {
     }
 
     // 5. Extract hình ảnh
-    const image = this._extractImage(blockContent);
+    const image = this._extractImage(content) || (essayParts.length ? this._extractImage(questionText.replace(/\\begin\{enumerate\}[\s\S]*\\end\{enumerate\}/, '')) : null);
 
     return {
       id:            qNumber,
       sectionId,
       type:          'essay',
-      content:       this._cleanTexContent(content),
+      content:       this._cleanTexContent(this._removeImage(content, image)),
       options:       null,
       tfItems:       null,
       shortAnswer:   null,
@@ -542,14 +609,8 @@ class TexParser {
    * Parse đáp án ngắn từ \shortans{answer}
    */
   _parseShortAnswer(blockContent) {
-    const idx = blockContent.indexOf('\\shortans{');
-    if (idx !== -1) {
-      const startIdx = idx + '\\shortans{'.length;
-      const ans = this._extractBalancedBrace(blockContent, startIdx - 1);
-      if (ans !== null) return ans.trim();
-    }
-    const m = blockContent.match(/\\shortans\{([^}]*)\}/);
-    return m ? m[1].trim() : '';
+    const m = blockContent.match(/\\shortans\s*(?:\[[^\]]*\])?\s*(?=\{)/);
+    return m ? (this._extractBalancedBrace(blockContent, m.index + m[0].length) || '').trim() : '';
   }
 
   /**
@@ -637,6 +698,34 @@ class TexParser {
   _extractImage(blockContent) {
     const m = blockContent.match(/\\includegraphics[^{]*\{([^}]+)\}/);
     return m ? m[1].trim() : null;
+  }
+
+  /**
+   * Hình chính của câu: ưu tiên hình trong đề dẫn, sau đó tới hình đặt sau các phương án
+   */
+  _extractQuestionImage(blockContent, content) {
+    const inStem = this._extractImage(content);
+    if (inStem) return inStem;
+
+    const body = blockContent.split(/\\loigiai\b|\\begin\{loigiai\}/)[0];
+    const cmd = body.match(/\\(?:choiceTF|choice|shortans)\b\s*(?:\[[^\]]*\])?/);
+    if (!cmd) return null;
+    let tail = body.substring(cmd.index + cmd[0].length);
+    for (const arg of this._extractConsecutiveBracedArgs(tail, 4)) tail = tail.replace(arg, () => '');
+    return this._extractImage(tail);
+  }
+
+  /**
+   * Gỡ hình chính khỏi nội dung (đã hiển thị riêng), các hình còn lại giữ nguyên vị trí
+   */
+  _removeImage(content, image) {
+    if (!image) return content;
+    let done = false;
+    return content.replace(/\\includegraphics\s*(?:\[[^\]]*\])?\s*\{([^}]+)\}/g, (all, path) => {
+      if (done || path.trim() !== image) return all;
+      done = true;
+      return '';
+    });
   }
 
   /**
@@ -861,15 +950,19 @@ class TexParser {
 
     let s = tex;
 
-    // 1. Bỏ comment LaTeX đầu dòng
+    // 1. Bỏ dấu số câu (%Câu N) còn sót; các comment khác đã bỏ ở bước tiền xử lý
     s = s.replace(/^%[^\n]*\n?/gm, '');
+
+    // 1.1 Escape < > để trình duyệt không hiểu nhầm $a<b$ là thẻ HTML (các thẻ HTML được tạo ở bước sau)
+    s = s.replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
     // 2. Xóa môi trường minipage (giữ nội dung)
     s = s.replace(/\\begin\{minipage\}(?:\[[^\]]*\])?\{[^}]*\}/g, '');
     s = s.replace(/\\end\{minipage\}/g, '');
 
-    // 3. Xóa lệnh sizing trong includegraphics đã được extract
-    s = s.replace(/\\includegraphics(?:\[[^\]]*\])?\{[^}]+\}/g, '');
+    // 3. Hình nằm trong nội dung: đánh dấu vị trí, TexRenderer sẽ thay bằng ảnh thật
+    s = s.replace(/\\includegraphics\s*(?:\[[^\]]*\])?\s*\{([^}]+)\}/g,
+      (_, path) => `<exam-img data-path="${path.trim().replace(/"/g, '&quot;')}"></exam-img>`);
 
     // 4. Chuyển đổi môi trường itemchoice (lời giải câu đúng sai)
     s = s.replace(/\\begin\{itemchoice\}([\s\S]*?)\\end\{itemchoice\}/g, (_, inner) => {
@@ -917,6 +1010,8 @@ class TexParser {
     return s.trim();
   }
 }
+
+TexParser.TIKZ_NOTICE = '[Hình TikZ chưa hiển thị được]';
 
 // ================================================================
 // Export cho trình duyệt (window) và Node.js (module)

@@ -240,6 +240,7 @@
                     <button onclick="ExamRunner.changeStudentInfo()" class="underline text-blue-800 hover:text-black font-bold text-[10px] cursor-pointer" title="Đổi thông tin hoặc thoát phòng thi">
                         [Đổi / Thoát]
                     </button>
+                    <span id="saveStatus" class="text-[10px] font-bold text-emerald-800"></span>
                 </p>
             </div>
         </div>
@@ -474,11 +475,12 @@
             </p>
 
             <!-- Grid 4 stats -->
-            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4 my-6">
+            <p id="resHiddenNotice" class="hidden my-6 text-sm font-bold text-neutral-700">Bài làm đã được ghi nhận. Giáo viên sẽ thông báo điểm sau.</p>
+            <div id="resStatsGrid" class="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4 my-6">
                 <div class="neo-card-yellow p-4 text-center">
                     <span class="text-[11px] font-black uppercase tracking-wider block text-black">Điểm Số</span>
                     <div class="font-typewriter text-3xl sm:text-4xl font-black text-black mt-1" id="resScoreDisplay">0.0</div>
-                    <span class="text-[10px] font-bold text-neutral-800">Thang điểm 10</span>
+                    <span class="text-[10px] font-bold text-neutral-800" id="resScoreNote">Thang điểm 10</span>
                 </div>
                 <div class="neo-card-mint p-4 text-center">
                     <span class="text-[11px] font-black uppercase tracking-wider block text-black">Số Câu Đúng</span>
@@ -499,7 +501,7 @@
 
             <!-- Action buttons -->
             <div class="flex flex-col sm:flex-row items-center justify-center gap-3">
-                <button onclick="ExamRunner.scrollToReview()" class="neo-btn neo-btn-yellow w-full sm:w-auto py-3 px-6 text-sm uppercase tracking-wider">
+                <button id="resReviewBtn" onclick="ExamRunner.scrollToReview()" class="neo-btn neo-btn-yellow w-full sm:w-auto py-3 px-6 text-sm uppercase tracking-wider">
                     <i data-lucide="book-open-check" class="w-4 h-4"></i>
                     <span>Xem Đáp Án Chi Tiết & Lời Giải</span>
                 </button>
@@ -562,6 +564,7 @@
     <!-- Core Scripts -->
     <script src="assets/js/core/default-exam.js"></script>
     <script src="assets/js/core/storage.js"></script>
+    <script src="assets/js/core/api-client.js"></script>
     <script src="assets/js/utils/katex-render.js"></script>
     <script src="assets/js/tex/tex-parser.js"></script>
     <script src="assets/js/tex/tex-renderer.js"></script>

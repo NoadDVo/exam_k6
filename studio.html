@@ -845,6 +845,9 @@
         ============================================================ -->
         <div id="subviewExams" class="w-full h-full overflow-y-auto bg-[#FFFDF7] p-6 lg:p-8 hidden">
             <div class="max-w-6xl mx-auto space-y-6">
+                <div id="localModeNotice" class="hidden neo-card p-4 bg-white text-sm font-bold" style="border-color: #b91c1c; color: #b91c1c">
+                    Chưa cài máy chủ: đề và bài nộp chỉ nằm trong trình duyệt này, học sinh ở máy khác không vào được. Xem file HUONG-DAN-CAI-DAT.md.
+                </div>
 
                 <!-- HERO CARD: Quản lý đề thi & Thống kê tổng quan -->
                 <div class="neo-card-yellow p-6 md:p-8">
@@ -888,6 +891,11 @@
                                 <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> Làm mới
                             </button>
                         </div>
+                    </div>
+
+                    <div id="browserExamsNotice" class="hidden neo-card p-4 mb-5 bg-white">
+                        <p class="text-sm font-bold mb-2">Có <span id="browserExamsCount">0</span> đề cũ chỉ nằm trong trình duyệt này, học sinh chưa vào được.</p>
+                        <button type="button" onclick="uploadBrowserExams()" class="neo-btn neo-btn-yellow neo-btn-sm">Đưa lên máy chủ</button>
                     </div>
 
                     <div id="examListGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -996,6 +1004,17 @@
                     </div>
                 </div>
 
+                <!-- HỌC SINH ĐANG LÀM BÀI (chỉ khi có máy chủ) -->
+                <div id="openAttempts" class="hidden space-y-3">
+                    <h3 class="font-typewriter font-black text-black text-sm uppercase tracking-wider">Đang làm bài: <span id="openAttemptsCount">0</span></h3>
+                    <div class="overflow-x-auto">
+                        <table class="neo-table">
+                            <thead><tr><th>Học sinh</th><th>Lớp</th><th>Đã làm</th><th>Còn lại</th><th>Vi phạm</th><th></th></tr></thead>
+                            <tbody id="openAttemptsBody"></tbody>
+                        </table>
+                    </div>
+                </div>
+
                 <!-- TABLE + CHART -->
                 <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
                     <div class="lg:col-span-2 space-y-3">
@@ -1013,11 +1032,13 @@
                                         <th>Điểm</th>
                                         <th>Đúng / Tổng</th>
                                         <th>Nộp lúc</th>
+                                        <th>Vi phạm</th>
+                                        <th>Tự luận</th>
                                     </tr>
                                 </thead>
                                 <tbody id="resultsTableBody">
                                     <tr>
-                                        <td colspan="5" class="py-8 text-center text-neutral-500 italic">
+                                        <td colspan="7" class="py-8 text-center text-neutral-500 italic">
                                             Chọn đề thi để xem danh sách kết quả
                                         </td>
                                     </tr>
@@ -1315,6 +1336,7 @@
     <!-- Scripts -->
     <script src="assets/js/core/default-exam.js"></script>
     <script src="assets/js/core/storage.js"></script>
+    <script src="assets/js/core/api-client.js"></script>
     <script src="assets/js/utils/katex-render.js"></script>
     <script src="assets/js/tex/tex-parser.js"></script>
     <script src="assets/js/tex/tex-renderer.js"></script>
@@ -1330,7 +1352,41 @@
             initStudio();
         });
 
-        function initStudio() {
+        const escapeHtml = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+        /**
+         * Gọi máy chủ; phiên hết hạn thì về trang đăng nhập, lỗi khác thì báo và trả về null
+         */
+        async function callServer(action, body) {
+            try {
+                return await Api.teacher(action, body);
+            } catch (err) {
+                if (err.status === 401) {
+                    showToast('Phiên đăng nhập đã hết. Vui lòng đăng nhập lại.', 'error');
+                    Storage.Auth.logout();
+                    setTimeout(() => { window.location.href = 'index.html'; }, 1200);
+                } else {
+                    showToast(err.message, 'error');
+                }
+                return null;
+            }
+        }
+
+        async function initStudio() {
+            try {
+                if (await Api.mode() === 'server') {
+                    Storage.useServer();
+                    const { user } = await Api.teacher('me');
+                    Storage.Auth.setServerUser(user);
+                }
+            } catch (err) {
+                if (err.status === 401) Storage.Auth.logout();
+                else alert(err.message);
+                window.location.href = 'index.html';
+                return;
+            }
+            document.getElementById('localModeNotice').classList.toggle('hidden', Storage.isServer());
+
             // Kiểm tra đăng nhập
             const user = Storage.Auth.getCurrentUser();
             if (!user || user.role !== 'teacher') {
@@ -1366,13 +1422,13 @@
             }
 
             // Load danh sách đề thi & hình ảnh
-            loadExamList();
-            loadStatsExamOptions();
+            await loadExamList();
             renderUploadedImagesList();
             updatePanelToggleUI();
         }
 
-        function handleLogout() {
+        async function handleLogout() {
+            if (Storage.isServer()) await Api.teacher('logout').catch(() => {});
             Storage.Auth.logout();
             window.location.href = 'index.html';
         }
@@ -1401,7 +1457,10 @@
             }
 
             if (view === 'exams') loadExamList();
-            if (view === 'stats') loadStatsExamOptions();
+            if (view === 'stats') {
+                loadStatsExamOptions();
+                refreshStats();
+            }
         }
 
         // ============================================================
@@ -1533,7 +1592,7 @@
                         const parser = new TexParser();
                         currentParsedExam = parser.parse(texContent);
                         const qCount = currentParsedExam.questions?.length || 0;
-                        showParseStatus('success', `✅ Phân tích thành công! ${qCount} câu hỏi`);
+                        showParsedStatus(currentParsedExam, `✅ Phân tích thành công! ${qCount} câu hỏi`);
                         zone.classList.add('success');
 
                         // Tự động preview
@@ -1549,6 +1608,12 @@
                 }
             };
             reader.readAsText(file, 'UTF-8');
+        }
+
+        function showParsedStatus(exam, okMsg) {
+            const warnings = exam?.warnings || [];
+            if (warnings.length) showParseStatus('error', `⚠️ ${warnings.join(' ')}`);
+            else showParseStatus('success', okMsg);
         }
 
         function showParseStatus(type, msg) {
@@ -1700,7 +1765,7 @@
                     examData = parser.parse(content);
                     currentParsedExam = examData;
                     if (examData.questions?.length > 0) {
-                        showParseStatus('success', `✅ Đang đồng bộ: ${examData.questions.length} câu hỏi`);
+                        showParsedStatus(examData, `✅ Đang đồng bộ: ${examData.questions.length} câu hỏi`);
                         document.getElementById('texDropZone')?.classList.add('success');
                     }
                 } catch (err) {
@@ -1833,7 +1898,7 @@
             // 1. Tự động tính số thứ tự câu tiếp theo
             let nextNum = 1;
             if (currentParsedExam?.questions?.length) {
-                const maxId = Math.max(...currentParsedExam.questions.map(q => q.id || 0));
+                const maxId = Math.max(...currentParsedExam.questions.map(q => Number(q.displayNumber || q.id) || 0));
                 nextNum = maxId + 1;
             } else {
                 const matches = textarea.value.match(/%[Cc]âu\s*(\d+)/g);
@@ -2308,7 +2373,19 @@
             Exporter.printSection('previewContainer', baseTitle + suffix);
         }
 
-        function executeExamCreation() {
+        let isCreatingExam = false;
+
+        async function executeExamCreation() {
+            if (isCreatingExam) return;
+            isCreatingExam = true;
+            try {
+                await createExam();
+            } finally {
+                isCreatingExam = false;
+            }
+        }
+
+        async function createExam() {
             if (!currentParsedExam || !currentParsedExam.questions?.length) {
                 const content = document.getElementById('latexInput')?.value?.trim() || '';
                 if (content && typeof TexParser !== 'undefined') {
@@ -2366,7 +2443,32 @@
                 images: allImages,
             };
 
-            const result = Storage.Exams.save(currentParsedExam, config);
+            let result;
+            if (Storage.isServer()) {
+                const exam = Storage.Exams.build(currentParsedExam, config);
+                delete exam.warnings;
+                let saved = null;
+                try {
+                    saved = await Api.teacher('saveExam', { exam });
+                } catch (err) {
+                    if (err.code !== 'exists') {
+                        showToast(err.message, 'error');
+                        return;
+                    }
+                    if (!confirm(`${err.message} Ghi đè đề cũ?`)) return;
+                    saved = await callServer('saveExam', { exam, overwrite: true });
+                }
+                if (!saved) return;
+                result = { success: true, examCode: saved.examCode, exam: { ...exam, createdAt: new Date().toISOString() } };
+            } else {
+                const existing = Storage.Exams.getAll()[config.examCode];
+                if (existing && !confirm(`Đã có đề mang mã ${config.examCode}. Ghi đè đề cũ?`)) return;
+                result = Storage.Exams.save(currentParsedExam, config);
+                if (!result.success) {
+                    showToast('Chưa lưu được đề: bộ nhớ trình duyệt đã đầy! Hãy xóa bớt đề hoặc ảnh cũ.', 'error');
+                    return;
+                }
+            }
             if (result.success) {
                 closeCreateExamModal();
                 document.getElementById('newExamCode').textContent = result.examCode;
@@ -2383,8 +2485,7 @@
                 document.getElementById('examCodeModal').classList.remove('hidden');
                 lucide.createIcons();
                 showToast(`Đã tạo đề thi: ${result.examCode}`, 'success');
-                loadExamList();
-                loadStatsExamOptions();
+                await loadExamList();
             }
         }
 
@@ -2403,8 +2504,49 @@
         // ============================================================
         // EXAM LIST (NEO-BRUTALIST CARDS)
         // ============================================================
-        function loadExamList() {
+        async function loadExamList() {
+            if (Storage.isServer()) {
+                const data = await callServer('listExams');
+                if (!data) return;
+                // Danh sách chỉ có thông tin chung; nội dung đề được tải khi in hoặc chấm bài
+                Storage.setServerExams(data.exams.map(e => ({ ...e, questions: new Array(e.questionCount) })));
+            }
+            renderExamList();
+            loadStatsExamOptions();
+        }
+
+        /** Lấy đầy đủ nội dung một đề */
+        async function getFullExam(code) {
+            if (!Storage.isServer()) return Storage.Exams.get(code);
+            return (await callServer('getExam', { code }))?.exam || null;
+        }
+
+        /** Đề tạo trước khi có máy chủ: cho phép đưa lên máy chủ */
+        async function uploadBrowserExams() {
+            const known = new Set(Storage.Exams.getMyExams().map(e => e.examCode));
+            const list = Storage.getBrowserExams().filter(e => !known.has(e.examCode));
+            const failed = [];
+            for (const exam of list) {
+                try {
+                    await Api.teacher('saveExam', { exam });
+                } catch (err) {
+                    failed.push(`${exam.examCode}: ${err.message}`);
+                }
+            }
+            await loadExamList();
+            if (failed.length) alert(`Chưa đưa lên được:\n${failed.join('\n')}`);
+            else showToast(`Đã đưa ${list.length} đề lên máy chủ`, 'success');
+        }
+
+        function renderExamList() {
             const exams = Storage.Exams.getMyExams();
+            const notice = document.getElementById('browserExamsNotice');
+            if (notice) {
+                const known = new Set(exams.map(e => e.examCode));
+                const waiting = Storage.isServer() ? Storage.getBrowserExams().filter(e => !known.has(e.examCode)) : [];
+                notice.classList.toggle('hidden', !waiting.length);
+                document.getElementById('browserExamsCount').textContent = waiting.length;
+            }
             const grid = document.getElementById('examListGrid');
             const heroTotal = document.getElementById('heroTotalExams');
             if (heroTotal) heroTotal.textContent = exams.length;
@@ -2480,6 +2622,7 @@
                                     ${exam.examCode}
                                 </span>
                                 ${modeBadge}
+                                <button type="button" onclick="toggleExamActive('${exam.examCode}')" class="neo-badge ${exam.isActive === false ? 'neo-badge-pink' : 'neo-badge-mint'} text-[11px] font-black cursor-pointer" title="Nhấp để ${exam.isActive === false ? 'mở' : 'đóng'} phòng thi. Đóng phòng chỉ chặn học sinh mới vào.">${exam.isActive === false ? 'Đã đóng' : 'Đang mở'}</button>
                                 <span class="neo-badge neo-badge-yellow text-[11px]" title="Định dạng: Trình bày • Font • Giấy">
                                     ${layoutLabel} • ${fontLabel} • ${paperLabel}
                                 </span>
@@ -2488,7 +2631,7 @@
                                 <i data-lucide="trash-2" class="w-4 h-4"></i>
                             </button>
                         </div>
-                        <h3 class="font-extrabold text-black text-base mb-1 line-clamp-2">${cfg.title || exam.title || 'Đề thi'}</h3>
+                        <h3 class="font-extrabold text-black text-base mb-1 line-clamp-2">${escapeHtml(cfg.title || exam.title || 'Đề thi')}</h3>
                         <div class="flex items-center gap-2 flex-wrap text-xs font-bold text-neutral-600">
                             <span>${cfg.subject || exam.subject || 'Toán'} • ${cfg.grade || exam.grade || 'Lớp 6'}</span>
                             ${cfg.teacher ? `<span class="neo-badge neo-badge-mint text-[10px] py-0.5 px-2 font-bold flex items-center gap-1" title="Giáo viên phụ trách (chỉ GV nhìn thấy)"><i data-lucide="user-check" class="w-3 h-3"></i>GV: ${cfg.teacher}</span>` : ''}
@@ -2518,22 +2661,33 @@
             lucide.createIcons();
         }
 
-        function toggleExamMode(examCode) {
+        async function toggleExamActive(examCode) {
+            const exam = Storage.Exams.getAll()[examCode];
+            if (!exam) return;
+            const isActive = exam.isActive === false;
+            if (Storage.isServer() && !await callServer('updateExam', { code: examCode, isActive })) return;
+            Storage.Exams.update(examCode, { isActive });
+            showToast(isActive ? `Đã mở phòng thi ${examCode}` : `Đã đóng phòng thi ${examCode}: học sinh mới không vào được`, 'success');
+            renderExamList();
+        }
+
+        async function toggleExamMode(examCode) {
             const exam = Storage.Exams.get(examCode);
             if (!exam) return;
             const currentMode = exam.examMode || exam.config?.examMode || 'exam';
             const newMode = (currentMode === 'practice') ? 'exam' : 'practice';
+            if (Storage.isServer() && !await callServer('updateExam', { code: examCode, examMode: newMode })) return;
             const updatedConfig = { ...(exam.config || {}), examMode: newMode };
             Storage.Exams.update(examCode, {
                 examMode: newMode,
                 config: updatedConfig
             });
             showToast(`Đã chuyển đề [${examCode}] sang: ${newMode === 'exam' ? '🏆 Chế độ Thi' : '📖 Chế độ Ôn tập'}`, 'success');
-            loadExamList();
+            renderExamList();
         }
 
-        function printSavedExam(code) {
-            const exam = Storage.Exams.get(code);
+        async function printSavedExam(code) {
+            const exam = await getFullExam(code);
             if (!exam) {
                 showToast('Không tìm thấy đề thi!', 'error');
                 return;
@@ -2569,11 +2723,12 @@
             Exporter.printSection('hiddenPrintContainer', config.title || exam.title || 'Đề thi');
         }
 
-        function deleteExam(code) {
-            if (confirm(`Xóa đề thi ${code}?`)) {
+        async function deleteExam(code) {
+            const warning = Storage.isServer() ? '\n\nToàn bộ bài làm của học sinh trong đề này cũng bị xóa và không khôi phục được.' : '';
+            if (confirm(`Xóa đề thi ${code}?${warning}`)) {
+                if (Storage.isServer() && !await callServer('deleteExam', { code })) return;
                 Storage.Exams.delete(code);
-                loadExamList();
-                loadStatsExamOptions();
+                await loadExamList();
                 showToast(`Đã xóa đề thi ${code}`, 'success');
             }
         }
@@ -2591,17 +2746,77 @@
             if (!select) return;
             const currentVal = select.value;
             select.innerHTML = '<option value="">-- Chọn đề thi --</option>' +
-                exams.map(e => `<option value="${e.examCode}">${e.examCode}: ${e.config?.title || e.title || 'Đề thi'}${e.config?.teacher ? ' (GV: ' + e.config.teacher + ')' : ''}</option>`).join('');
+                exams.map(e => `<option value="${e.examCode}">${e.examCode}: ${escapeHtml(e.config?.title || e.title || 'Đề thi')}${e.config?.teacher ? ' (GV: ' + escapeHtml(e.config.teacher) + ')' : ''}</option>`).join('');
             if (currentVal && exams.some(e => e.examCode === currentVal)) {
                 select.value = currentVal;
             } else if (exams.length > 0 && !currentVal) {
                 select.value = exams[0].examCode;
-                loadStats(exams[0].examCode);
+                if (!Storage.isServer()) loadStats(exams[0].examCode);
             }
         }
 
-        function loadStats(examCode) {
+        const isStatsVisible = () => !document.getElementById('subviewStats').classList.contains('hidden');
+
+        async function refreshStats() {
+            const code = document.getElementById('statsExamSelect').value;
+            if (code && isStatsVisible()) await loadStats(code);
+        }
+
+        // Đang xem thống kê thì tự cập nhật để theo dõi phòng thi
+        setInterval(() => {
+            if (Storage.isServer() && !document.hidden && isStatsVisible() && !document.getElementById('essayGradingModal')) refreshStats();
+        }, 15000);
+
+        async function loadStats(examCode) {
             if (!examCode) return;
+            if (Storage.isServer()) {
+                const data = await callServer('submissions', { code: examCode });
+                if (!data || document.getElementById('statsExamSelect').value !== examCode) return;
+                Storage.setServerSubmissions(data.submissions);
+                renderOpenAttempts(data.open);
+            }
+            renderStats(examCode);
+        }
+
+        /** Học sinh đang làm bài */
+        function renderOpenAttempts(open) {
+            const box = document.getElementById('openAttempts');
+            box.classList.toggle('hidden', !open.length);
+            document.getElementById('openAttemptsCount').textContent = open.length;
+            document.getElementById('openAttemptsBody').innerHTML = open.map(a => {
+                const left = a.deadline ? Math.max(0, Math.ceil((Date.parse(a.deadline) - Date.now()) / 60000)) : null;
+                return `<tr>
+                    <td class="font-bold text-black">${escapeHtml(a.studentName)}</td>
+                    <td class="font-mono">${escapeHtml(a.studentClass)}</td>
+                    <td class="font-mono">${a.answered} câu</td>
+                    <td class="font-mono">${left === null ? 'Ôn tập' : `${left} phút`}</td>
+                    <td class="font-mono">${a.violations}</td>
+                    <td class="whitespace-nowrap">
+                        ${a.released ? '<span class="text-xs font-bold">Đang chờ vào lại</span>'
+                            : `<button type="button" onclick="releaseAttempt('${a.id}')" class="neo-btn neo-btn-white neo-btn-sm" title="Cho học sinh tiếp tục bài này trên máy khác">Cho vào lại</button>`}
+                        <button type="button" onclick="deleteAttempt('${a.id}')" class="neo-btn neo-btn-white neo-btn-sm">Xóa</button>
+                    </td>
+                </tr>`;
+            }).join('');
+        }
+
+        async function releaseAttempt(id) {
+            if (!confirm('Cho học sinh này tiếp tục bài trên máy khác? Máy đang làm hiện tại sẽ bị ngắt. Giờ vẫn tính tiếp.')) return;
+            if (await callServer('releaseAttempt', { id })) {
+                showToast('Đã mở. Học sinh nhập lại đúng họ tên và lớp để vào.', 'success');
+                refreshStats();
+            }
+        }
+
+        async function deleteAttempt(id) {
+            if (!confirm('Xóa hẳn bài làm này? Học sinh sẽ được làm lại từ đầu. Không khôi phục được.')) return;
+            if (await callServer('deleteAttempt', { id })) {
+                showToast('Đã xóa bài làm.', 'success');
+                refreshStats();
+            }
+        }
+
+        function renderStats(examCode) {
             const submissions = Storage.Submissions.getByExam(examCode);
 
             document.getElementById('statTotal').textContent = submissions.length;
@@ -2628,14 +2843,19 @@
                     const dateStr = d ? d.toLocaleDateString('vi-VN') : '';
                     return `
                     <tr>
-                        <td class="font-bold text-black">${s.studentName}</td>
-                        <td class="font-mono text-neutral-600">${s.studentClass || '-'}</td>
+                        <td class="font-bold text-black">${escapeHtml(s.studentName)}${s.isTimeOut ? ' <span class="text-xs text-neutral-500">(hết giờ)</span>' : ''}</td>
+                        <td class="font-mono text-neutral-600">${escapeHtml(s.studentClass || '-')}</td>
                         <td><span class="neo-badge ${s.score >= 5 ? 'neo-badge-mint' : 'neo-badge-pink'} font-typewriter text-sm font-black">${s.score}</span></td>
                         <td class="font-mono font-bold">${s.correctCount || 0}/${s.totalCount || 0}</td>
                         <td class="font-mono text-xs whitespace-nowrap">
                             <span class="font-bold text-black">${timeStr}</span>
                             <span class="text-neutral-500 block text-[11px] font-medium">${dateStr}</span>
                         </td>
+                        <td class="font-mono">${s.violations ?? '-'}</td>
+                        <td class="whitespace-nowrap">${(s.details || []).some(x => x.type === 'essay')
+                            ? `<button type="button" onclick="openEssayGrading('${s.id}')" class="neo-btn neo-btn-sm ${s.details.some(x => x.type === 'essay' && !x.graded) ? 'neo-btn-yellow' : 'neo-btn-white'}">${s.details.some(x => x.type === 'essay' && !x.graded) ? 'Chấm bài' : 'Sửa điểm'}</button>`
+                            : (Storage.isServer() ? '' : '-')}
+                            ${Storage.isServer() ? `<button type="button" onclick="deleteAttempt('${s.id}')" class="neo-btn neo-btn-white neo-btn-sm" title="Xóa để học sinh làm lại">Xóa</button>` : ''}</td>
                     </tr>
                 `}).join('');
 
@@ -2649,8 +2869,92 @@
                 if (statAvgHero) statAvgHero.textContent = '0.0';
                 const statPassRateHero = document.getElementById('statPassRateHero');
                 if (statPassRateHero) statPassRateHero.textContent = '0%';
-                document.getElementById('resultsTableBody').innerHTML = '<tr><td colspan="5" class="py-8 text-center text-neutral-400 italic">Chưa có bài nộp nào cho đề thi này</td></tr>';
+                document.getElementById('resultsTableBody').innerHTML = '<tr><td colspan="7" class="py-8 text-center text-neutral-400 italic">Chưa có bài nộp nào cho đề thi này</td></tr>';
             }
+        }
+
+        // ============================================================
+        // CHẤM TỰ LUẬN
+        // ============================================================
+        async function openEssayGrading(submissionId) {
+            const sub = Storage.Submissions.getAll()[submissionId];
+            if (!sub) return showToast('Không tìm thấy bài nộp!', 'error');
+            const exam = await getFullExam(sub.examCode);
+            const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+            const blocks = sub.details.filter(d => d.type === 'essay').map(d => {
+                const q = exam?.questions?.find(x => String(x.id) === String(d.questionId));
+                const answers = d.studentAnswer && typeof d.studentAnswer === 'object' ? d.studentAnswer : {};
+                const parts = q?.essayParts?.length ? q.essayParts : Object.keys(answers).map(letter => ({ letter, text: '' }));
+                return `
+                <div class="border-2 border-black rounded-xl p-4 mb-4">
+                    <div class="font-black text-sm mb-2">Câu ${esc(q?.displayNumber || d.questionId)}</div>
+                    <div class="text-sm mb-2">${q?.content || ''}</div>
+                    ${parts.map(p => `
+                        ${p.text ? `<div class="text-sm font-bold mt-2">${esc(p.letter)}) ${p.text}</div>` : ''}
+                        <div class="text-sm p-3 my-2 bg-[#FFFDF7] border border-black/30 rounded-lg" style="white-space: pre-wrap">${answers[p.letter] ? esc(answers[p.letter]) : '<em>(Không làm)</em>'}</div>`).join('') || '<em class="text-sm">(Không làm)</em>'}
+                    ${q?.solution ? `<details class="text-sm my-2"><summary class="font-bold cursor-pointer">Xem lời giải</summary><div class="p-2">${q.solution}</div></details>` : ''}
+                    <label class="text-xs font-black">Điểm (tối đa ${d.maxPoints}):
+                        <input type="text" inputmode="decimal" class="neo-input essay-grade-input" style="width: 90px; display: inline-block" data-question-id="${esc(d.questionId)}" data-max="${d.maxPoints}" value="${d.graded ? d.earnedPoints : ''}">
+                    </label>
+                </div>`;
+            }).join('');
+
+            closeEssayGrading();
+            const modal = document.createElement('div');
+            modal.id = 'essayGradingModal';
+            modal.style.cssText = 'position: fixed; inset: 0; z-index: 200; background: rgba(0,0,0,.5); display: flex; align-items: center; justify-content: center; padding: 16px';
+            modal.innerHTML = `
+                <div class="neo-card bg-white p-5" style="max-width: 760px; width: 100%; max-height: 90vh; overflow-y: auto">
+                    <h3 class="font-black text-base mb-3">Chấm tự luận: ${esc(sub.studentName)} (${esc(sub.studentClass || '-')})</h3>
+                    ${exam && typeof TexRenderer !== 'undefined' ? new TexRenderer().resolveInlineImages(blocks, { images: exam.images || {}, imageBasePath: 'images' }) : blocks}
+                    <div class="flex gap-2 justify-end">
+                        <button type="button" onclick="closeEssayGrading()" class="neo-btn neo-btn-white neo-btn-sm">Đóng</button>
+                        <button type="button" onclick="saveEssayGrading('${esc(sub.id)}')" class="neo-btn neo-btn-mint neo-btn-sm">Lưu điểm</button>
+                    </div>
+                </div>`;
+            document.body.appendChild(modal);
+            KatexRenderer.renderAll(modal);
+        }
+
+        function closeEssayGrading() {
+            document.getElementById('essayGradingModal')?.remove();
+        }
+
+        async function saveEssayGrading(submissionId) {
+            const sub = Storage.Submissions.getAll()[submissionId];
+            if (!sub) return;
+            const grades = {};
+            for (const input of document.querySelectorAll('.essay-grade-input')) {
+                const text = input.value.trim().replace(',', '.');
+                const value = Number(text);
+                if (text && (!Number.isFinite(value) || value < 0 || value > Number(input.dataset.max))) {
+                    input.focus();
+                    return showToast(`Điểm phải từ 0 đến ${input.dataset.max}!`, 'error');
+                }
+                grades[input.dataset.questionId] = text ? value : null;
+            }
+            if (Storage.isServer()) {
+                const res = await callServer('grade', { id: submissionId, grades });
+                if (!res) return;
+                closeEssayGrading();
+                await loadStats(sub.examCode);
+                showToast(`Đã lưu điểm: ${res.submission.score}/10`, 'success');
+                return;
+            }
+            const details = sub.details.map(d => {
+                if (d.type !== 'essay' || !(String(d.questionId) in grades)) return d;
+                const value = grades[String(d.questionId)];
+                return { ...d, graded: value !== null, earnedPoints: value ?? 0 };
+            });
+            const sum = Storage.Submissions.summarizeDetails(details);
+            const saved = Storage.Submissions.update(submissionId, {
+                details, score: sum.totalScore, rawScore: sum.rawScore, maxScore: sum.maxScore, essayPending: sum.essayPending
+            });
+            if (!saved) return showToast('Không lưu được điểm: bộ nhớ trình duyệt đã đầy!', 'error');
+            closeEssayGrading();
+            loadStats(sub.examCode);
+            showToast(`Đã lưu điểm: ${sum.totalScore}/10`, 'success');
         }
 
         function renderGradeChart(scores) {

@@ -23,7 +23,7 @@ window.DEFAULT_EXAM = window.__DEFAULT_EXAM__ = {
     "subject": "Toán",
     "grade": "Lớp 6",
     "duration": 90,
-    "maxAttempts": 1,
+    "maxAttempts": 0,
     "showScore": true,
     "showAnswers": true,
     "shuffleQuestions": false,
