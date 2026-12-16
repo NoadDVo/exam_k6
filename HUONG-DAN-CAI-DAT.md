@@ -61,6 +61,7 @@ Chọn **Chế độ ôn tập** khi tạo đề. Không giới hạn giờ, bi�
 
 - **Tải LaTeX** trong Studio cho tài liệu đầy đủ, biên dịch được bằng pdfLaTeX hoặc XeLaTeX. Có hình thì là file .zip: giải nén rồi biên dịch, hoặc tải thẳng lên Overleaf.
 - Nút **Hiện đáp án / Ẩn đáp án** quyết định bản tải về có lời giải hay không.
+- **Tải cả thư mục** trong Studio: chọn hoặc kéo thả thư mục có file `.tex` và hình PNG, JPG. Hình được ghép theo tên trong `\includegraphics`. Hình PDF, EPS cần xuất sang PNG trước.
 - Hình TikZ được vẽ ngay trong Studio. Chưa hỗ trợ `tkz-euclide` và `tkz-tab`: hãy xuất thành ảnh rồi chèn.
 
 ## Khi tổ chức thi

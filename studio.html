@@ -617,10 +617,15 @@
                             <i data-lucide="file-text" class="w-5 h-5 text-black"></i>
                         </div>
                         <p class="text-xs font-black text-black">Kéo thả hoặc nhấp để tải .tex</p>
+                        <p class="text-[10px] font-bold text-slate-500 mt-0.5">Kéo được cả thư mục có hình</p>
                         <span id="texFileName" class="text-[11px] font-mono font-bold text-emerald-800 mt-1 block"></span>
                     </div>
-                    <input type="file" id="texFileInput" class="hidden" accept=".tex"
+                    <input type="file" id="texFileInput" class="hidden" multiple accept=".tex,image/*"
                         onchange="handleTexFileSelect(this)">
+                    <button type="button" onclick="document.getElementById('folderInput').click()" class="neo-btn neo-btn-sm neo-btn-white w-full mt-2" title="Chọn thư mục chứa file .tex và các hình">
+                        <i data-lucide="folder-up" class="w-3.5 h-3.5"></i> Tải cả thư mục
+                    </button>
+                    <input type="file" id="folderInput" class="hidden" webkitdirectory multiple onchange="handleFolderSelect(this)">
                     <div id="parseStatus" class="hidden"></div>
                 </div>
 
@@ -817,7 +822,7 @@
                     <label for="texFileInputEditor" class="flex items-center gap-1.5 text-xs font-black text-black cursor-pointer hover:underline">
                         <i data-lucide="upload" class="w-3.5 h-3.5"></i> Tải file .tex
                     </label>
-                    <input type="file" id="texFileInputEditor" class="hidden" accept=".tex"
+                    <input type="file" id="texFileInputEditor" class="hidden" multiple accept=".tex,image/*"
                         onchange="handleTexFileSelect(this)">
                 </div>
                 <textarea id="latexInput" class="flex-1"
@@ -1608,30 +1613,41 @@
             document.getElementById('texDropZone').classList.remove('drag-over');
         }
 
-        function handleTexDrop(e) {
+        async function handleTexDrop(e) {
             e.preventDefault();
             document.getElementById('texDropZone').classList.remove('drag-over');
-            const file = e.dataTransfer.files[0];
-            if (file && file.name.endsWith('.tex')) processTexFile(file);
-            else showToast('Chỉ chấp nhận file .tex!', 'error');
+            openFiles(await readDropped(e.dataTransfer));
+        }
+
+        /** Một file .tex: mở như bình thường. Nhiều file hoặc cả thư mục: mở đề kèm hình. */
+        function openFiles(files) {
+            if (files.length === 1 && /\.tex$/i.test(files[0].path)) processTexFile(files[0].file);
+            else if (files.length) loadFolder(files);
         }
 
         function handleTexFileSelect(input) {
-            const file = input.files[0];
-            if (file) processTexFile(file);
+            const files = Array.from(input.files || []).map(file => ({ path: file.name, file }));
             input.value = '';
+            openFiles(files);
         }
 
         function processTexFile(file) {
+            // Đề mở riêng không dùng hình của thư mục cũ, trừ khi thư mục đó chỉ chứa hình
+            if (folder?.hasTex) {
+                folder = null;
+                Object.keys(folderImages).forEach(k => delete folderImages[k]);
+            }
+            const reader = new FileReader();
+            reader.onload = (e) => processTexText(e.target.result, file.name);
+            reader.readAsText(file, 'UTF-8');
+        }
+
+        function processTexText(texContent, fileName) {
             const zone = document.getElementById('texDropZone');
             const statusEl = document.getElementById('parseStatus');
 
-            showParseStatus('loading', `Đang phân tích ${file.name}...`);
-            document.getElementById('texFileName').textContent = file.name;
-
-            const reader = new FileReader();
-            reader.onload = (e) => {
-                const texContent = e.target.result;
+            showParseStatus('loading', `Đang phân tích ${fileName}...`);
+            document.getElementById('texFileName').textContent = fileName;
 
                 // Đưa vào editor
                 document.getElementById('latexInput').value = texContent;
@@ -1645,7 +1661,7 @@
                         if (!qCount) {
                             updatePreview();
                             zone.classList.remove('success');
-                            showToast(`Không tìm thấy câu hỏi nào trong ${file.name}`, 'error');
+                            showToast(`Không tìm thấy câu hỏi nào trong ${fileName}`, 'error');
                             return;
                         }
                         showParsedStatus(currentParsedExam, `✅ Phân tích thành công! ${qCount} câu hỏi`);
@@ -1653,7 +1669,8 @@
 
                         // Tự động preview
                         updatePreview();
-                        showToast(`Tải thành công ${qCount} câu từ ${file.name}`, 'success');
+                        showToast(`Tải thành công ${qCount} câu từ ${fileName}`, 'success');
+                        reportImages();
                     } catch (err) {
                         showParseStatus('error', `❌ Lỗi: ${err.message}`);
                         showToast('Có lỗi khi phân tích file .tex', 'error');
@@ -1662,8 +1679,188 @@
                 } else {
                     showParseStatus('error', '❌ TexParser chưa sẵn sàng');
                 }
+        }
+
+        // ============================================================
+        // TẢI CẢ THƯ MỤC: file .tex và các hình đi kèm
+        // ============================================================
+        let folder = null;         // { images: [{path, file}], others: [path], hasTex }
+        const folderImages = {};   // { đường dẫn trong \includegraphics: ảnh }
+        let folderJob = null;
+
+        const normPath = (p) => String(p).trim().replace(/\\/g, '/').replace(/^(?:\.?\/)+/, '').normalize('NFC').toLowerCase();
+        const baseName = (p) => p.split('/').pop();
+        const dropExt = (p) => p.replace(/\.(?:png|jpe?g|webp|gif|bmp|svg|pdf|eps)$/, '');
+
+        function handleFolderSelect(input) {
+            const files = Array.from(input.files || []).map(file => ({ path: file.webkitRelativePath || file.name, file }));
+            input.value = '';
+            if (files.length) loadFolder(files);
+        }
+
+        /** Đọc mọi file trong thư mục được kéo thả */
+        async function readDropped(dataTransfer) {
+            const entries = Array.from(dataTransfer.items || []).map(i => i.webkitGetAsEntry?.()).filter(Boolean);
+            const loose = Array.from(dataTransfer.files || []);
+            if (!entries.length) return loose.map(file => ({ path: file.name, file }));
+            const out = [];
+            const walk = async (entry) => {
+                if (out.length > 3000) return;
+                if (entry.isFile) {
+                    const file = await new Promise((ok, no) => entry.file(ok, no));
+                    out.push({ path: entry.fullPath.replace(/^\//, ''), file });
+                } else if (!/^(?:\.git|node_modules)$/.test(entry.name)) {
+                    const reader = entry.createReader();
+                    for (;;) {
+                        const part = await new Promise((ok, no) => reader.readEntries(ok, no));
+                        if (!part.length) break;
+                        for (const e of part) await walk(e);
+                    }
+                }
             };
-            reader.readAsText(file, 'UTF-8');
+            for (const e of entries) await walk(e);
+            return out;
+        }
+
+        async function loadFolder(files) {
+            files = files.filter(f => !/(?:^|\/)(?:\.git|node_modules|__MACOSX)\//.test(f.path));
+            const texFiles = files.filter(f => /\.tex$/i.test(f.path));
+            const images = files.filter(f => /\.(?:png|jpe?g|webp|gif|bmp|svg)$/i.test(f.path));
+            if (!texFiles.length && !images.length) return showToast('Không có file .tex hay hình nào trong phần vừa tải.', 'error');
+
+            folder = {
+                images, failed: new Set(), hasTex: texFiles.length > 0,
+                others: files.filter(f => /\.(?:pdf|eps)$/i.test(f.path)).map(f => f.path)
+            };
+            Object.keys(folderImages).forEach(k => delete folderImages[k]);
+
+            if (!texFiles.length) {
+                updatePreview();
+                const has = document.getElementById('latexInput').value.trim();
+                showToast(`Đã nhận ${images.length} hình.${has ? '' : ' Giờ hãy tải file .tex.'}`, 'success');
+                return;
+            }
+
+            // Đọc nội dung; file được file khác gọi bằng \input thì không phải đề chính
+            const texts = {};
+            for (const f of texFiles) texts[normPath(f.path)] = await f.file.text();
+            const findTex = (from, name) => {
+                const target = normPath(name).replace(/\.tex$/, '') + '.tex';
+                const dir = from.includes('/') ? from.slice(0, from.lastIndexOf('/') + 1) : '';
+                return [dir + target, target].find(p => p in texts) || Object.keys(texts).find(p => p.endsWith('/' + target));
+            };
+            const INPUT = /(^|[^\\%])\\(?:input|include)\s*\{([^}]+)\}/g;
+            const included = new Set();
+            for (const [path, text] of Object.entries(texts)) {
+                for (const m of text.replace(/(^|[^\\])%.*$/gm, '$1').matchAll(INPUT)) {
+                    const p = findTex(path, m[2]);
+                    if (p && p !== path) included.add(p);
+                }
+            }
+            const expand = (path, depth = 0) => texts[path].replace(/^﻿/, '').replace(INPUT, (all, before, name) => {
+                const p = findTex(path, name);
+                return p && p !== path && depth < 5 ? `${before}${expand(p, depth + 1)}` : all;
+            });
+
+            const main = texFiles.filter(f => !included.has(normPath(f.path)));
+            const list = (main.length ? main : texFiles).sort((a, b) => a.path.localeCompare(b.path, 'vi', { numeric: true }));
+            const open = (f) => processTexText(expand(normPath(f.path)), baseName(f.path));
+            if (list.length === 1) open(list[0]);
+            else chooseTexFile(list, open);
+        }
+
+        /** Thư mục có nhiều đề: hỏi mở đề nào */
+        function chooseTexFile(list, open) {
+            document.getElementById('texPickModal')?.remove();
+            const modal = document.createElement('div');
+            modal.id = 'texPickModal';
+            modal.className = 'modal-overlay';
+            modal.innerHTML = `<div class="neo-modal-card">
+                <div class="neo-modal-header"><h3 class="font-typewriter text-lg font-black text-black">Thư mục có ${list.length} file .tex. Mở đề nào?</h3></div>
+                <div class="p-6 space-y-2 max-h-[60vh] overflow-y-auto">
+                    ${list.map((f, i) => `<button type="button" data-i="${i}" class="neo-btn neo-btn-white neo-btn-sm w-full" style="justify-content:flex-start">${escapeHtml(f.path)}</button>`).join('')}
+                    <button type="button" class="neo-btn neo-btn-yellow neo-btn-sm">Hủy</button>
+                </div></div>`;
+            modal.addEventListener('click', (e) => {
+                const btn = e.target.closest('button');
+                if (!btn) return;
+                modal.remove();
+                if (btn.dataset.i) open(list[btn.dataset.i]);
+            });
+            document.body.appendChild(modal);
+        }
+
+        /** Các hình mà đề đang dùng (không tính hình TikZ) */
+        function usedImagePaths(exam) {
+            const paths = new Set((exam?.questions || []).map(q => q.image).filter(Boolean));
+            for (const m of JSON.stringify(exam?.questions || []).matchAll(/data-path=\\"([^"\\]+)\\"/g)) paths.add(m[1]);
+            return [...paths].filter(p => !p.startsWith('tikz/'));
+        }
+
+        /** Tìm hình theo đường dẫn; không có thì theo tên file. Trong LaTeX có thể bỏ đuôi .png */
+        function findInFolder(path) {
+            const want = normPath(path);
+            const files = folder.images.map(f => ({ ...f, norm: normPath(f.path) })).sort((a, b) => a.norm.length - b.norm.length);
+            const tests = [
+                f => f.norm === want || f.norm.endsWith('/' + want),
+                f => dropExt(f.norm) === want || dropExt(f.norm).endsWith('/' + want),
+                f => baseName(f.norm) === baseName(want),
+                f => dropExt(baseName(f.norm)) === baseName(want)
+            ];
+            for (const test of tests) {
+                const found = files.filter(test);
+                if (found.length) return found[0];
+            }
+            return null;
+        }
+
+        /** Nạp các hình của đề từ thư mục đã tải, rồi cập nhật bản xem trước */
+        function loadFolderImages(exam) {
+            if (!folder) return null;
+            const need = usedImagePaths(exam).filter(p => !folderImages[p] && !folder.failed.has(p)).map(p => [p, findInFolder(p)]).filter(([, f]) => f);
+            if (!need.length) return folderJob;
+            if (folderJob) return folderJob;
+            const source = folder;
+            folderJob = Promise.all(need.map(([path, f]) => new Promise(done => compressImage(f.file, url => {
+                if (!url) source.failed.add(path); // File vừa bị xóa, đổi tên hoặc chưa tải về máy
+                else if (folder === source) folderImages[path] = url;
+                done();
+            })))).then(() => {
+                folderJob = null;
+                updatePreview();
+                renderUploadedImagesList();
+            });
+            return folderJob;
+        }
+
+        /** Những hình mà học sinh sẽ không thấy */
+        async function findMissingImages(exam) {
+            const images = exam.images || {};
+            const missing = [];
+            await Promise.all(usedImagePaths(exam).map(async path => {
+                const clean = path.replace(/^(?:images|images_deontap)\//, '');
+                if ([path, clean, `images/${clean}`, `images_deontap/${clean}`].some(k => images[k])) return;
+                const ok = await new Promise(done => {
+                    const img = new Image();
+                    img.onload = () => done(true);
+                    img.onerror = () => done(false);
+                    img.src = /^https?:/.test(path) ? path : path.startsWith('images/') ? path : `images/${path}`;
+                });
+                if (ok) return;
+                const pdf = folder?.others.find(p => dropExt(baseName(normPath(p))) === dropExt(baseName(normPath(path))));
+                missing.push(pdf ? `${path} (chỉ có bản ${pdf.split('.').pop().toUpperCase()}, hãy xuất sang PNG)` : path);
+            }));
+            return missing;
+        }
+
+        async function reportImages() {
+            const exam = currentParsedExam;
+            if (!exam?.questions?.length) return;
+            while (folderJob) await folderJob;
+            const used = usedImagePaths(currentParsedExam);
+            const missing = await findMissingImages(currentParsedExam);
+            if (missing.length) showToast(`Thiếu ${missing.length} hình: ${missing.join(', ')}`, 'error');
+            else if (used.length) showToast(`Đã tải ${currentParsedExam.questions.length} câu và đủ ${used.length} hình`, 'success');
         }
 
         function showParsedStatus(exam, okMsg) {
@@ -1845,9 +2042,11 @@
                 ...(typeof Storage !== 'undefined' && Storage.Images ? Storage.Images.getAll() : {}),
                 ...(window.__EXAM_IMAGES__ || {}),
                 ...(examData.images || {}),
+                ...folderImages,
                 ...tikzImages
             };
             drawTikz(examData);
+            loadFolderImages(examData);
             examData.images = bundledImages;
             if (currentParsedExam) currentParsedExam.images = bundledImages;
 
@@ -1921,7 +2120,7 @@
             const tex = document.getElementById('latexInput').value;
             if (!tex.trim()) return showToast('Khung LaTeX đang trống. Hãy tải file .tex hoặc soạn câu hỏi trước.', 'error');
             updatePreview();
-            const images = { ...Storage.Images.getAll(), ...window.__EXAM_IMAGES__ };
+            const images = { ...Storage.Images.getAll(), ...window.__EXAM_IMAGES__, ...folderImages };
             const findImage = (path) => {
                 const clean = path.replace(/^images\//, '');
                 return images[path] || images[clean] || images[`images/${clean}`] || (path.startsWith('images/') ? path : `images/${path}`);
@@ -1943,6 +2142,8 @@
                 currentParsedExam = null;
                 document.getElementById('parseStatus').classList.add('hidden');
                 document.getElementById('texFileName').textContent = '';
+                folder = null;
+                Object.keys(folderImages).forEach(k => delete folderImages[k]);
                 document.getElementById('texDropZone').classList.remove('success');
             }
         }
@@ -2086,14 +2287,9 @@
         function handleEditorDrop(event) {
             const files = event.dataTransfer?.files;
             if (!files || files.length === 0) return;
-            const file = files[0];
-            if (file.type?.startsWith('image/')) {
-                event.preventDefault();
-                uploadImageFile(file);
-            } else if (file.name.endsWith('.tex')) {
-                event.preventDefault();
-                handleTexFileSelect({ files: [file] });
-            }
+            event.preventDefault();
+            if (files.length === 1 && files[0].type?.startsWith('image/')) uploadImageFile(files[0]);
+            else readDropped(event.dataTransfer).then(openFiles);
         }
 
         function insertImageToEditor(input) {
@@ -2136,6 +2332,7 @@
                 img.onerror = () => callback(dataUrl);
                 img.src = dataUrl;
             };
+            reader.onerror = () => callback(null);
             reader.readAsDataURL(file);
         }
 
@@ -2149,6 +2346,7 @@
             const imageKey = cleanName.startsWith('images/') ? cleanName : `images/${cleanName}`;
 
             compressImage(file, (dataUrl) => {
+                if (!dataUrl) return showToast(`Không đọc được ảnh ${file.name}.`, 'error');
                 // 1. Lưu vào window store
                 window.__EXAM_IMAGES__[imageKey] = dataUrl;
                 window.__EXAM_IMAGES__[cleanName] = dataUrl;
@@ -2202,6 +2400,11 @@
                 if (typeof Storage !== 'undefined' && Storage.Images) {
                     Storage.Images.remove(key);
                 }
+                for (const path of [key, clean]) {
+                    if (!folderImages[path]) continue;
+                    delete folderImages[path];
+                    folder?.failed.add(path); // Đã xóa thì không tự nạp lại từ thư mục
+                }
                 if (currentParsedExam?.images) {
                     delete currentParsedExam.images[key];
                     delete currentParsedExam.images[clean];
@@ -2247,12 +2450,12 @@
                 <div class="flex items-center gap-2 p-1.5 bg-white rounded-lg border border-slate-200 hover:border-blue-400 transition-all text-xs shadow-2xs">
                     <img src="${item.url}" class="w-8 h-8 rounded object-cover border border-slate-100 shrink-0 bg-slate-50">
                     <div class="min-w-0 flex-1">
-                        <div class="font-bold text-slate-700 truncate text-[11px]" title="${item.key}">${item.key}</div>
+                        <div class="font-bold text-slate-700 truncate text-[11px]" title="${escapeHtml(item.key)}">${escapeHtml(item.key)}</div>
                     </div>
-                    <button type="button" onclick="insertImageTag('${item.key}')" class="p-1 hover:bg-blue-50 text-blue-600 rounded cursor-pointer transition-colors" title="Chèn vào vị trí con trỏ">
+                    <button type="button" data-key="${escapeHtml(item.key)}" onclick="insertImageTag(this.dataset.key)" class="p-1 hover:bg-blue-50 text-blue-600 rounded cursor-pointer transition-colors" title="Chèn vào vị trí con trỏ">
                         <i data-lucide="plus-circle" class="w-3.5 h-3.5"></i>
                     </button>
-                    <button type="button" onclick="deleteUploadedImage('${item.key}')" class="p-1 hover:bg-rose-50 text-rose-500 rounded cursor-pointer transition-colors" title="Xóa ảnh">
+                    <button type="button" data-key="${escapeHtml(item.key)}" onclick="deleteUploadedImage(this.dataset.key)" class="p-1 hover:bg-rose-50 text-rose-500 rounded cursor-pointer transition-colors" title="Xóa ảnh">
                         <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
                     </button>
                 </div>
@@ -2307,6 +2510,9 @@
             }
             const problems = [...(currentParsedExam.warnings || [])];
             const broken = Object.keys(currentParsedExam.tikz || {}).filter(path => !tikzImages[path]).length;
+            while (folderJob) await folderJob;
+            const missing = await findMissingImages(currentParsedExam);
+            if (missing.length) problems.push(`Thiếu ${missing.length} hình, học sinh sẽ không thấy: ${missing.join(', ')}.`);
             if (broken) problems.push(`${broken} hình TikZ chưa vẽ được (xem khung đứt nét trong bản xem trước).`);
             if (problems.length && !confirm(`Đề còn vấn đề cần xem lại:\n\n- ${problems.join('\n- ')}\n\nVẫn tiếp tục tạo đề?`)) return;
 
@@ -2527,6 +2733,7 @@
                 ...(typeof Storage !== 'undefined' && Storage.Images ? Storage.Images.getAll() : {}),
                 ...(window.__EXAM_IMAGES__ || {}),
                 ...(currentParsedExam.images || {}),
+                ...folderImages,
                 ...tikzImages
             };
             currentParsedExam.images = allImages;

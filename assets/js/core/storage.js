@@ -342,9 +342,9 @@ const Storage = (() => {
             // Tích hợp toàn bộ hình ảnh đi kèm đề thi để lưu đồng bộ
             const attachedImages = {
                 ...(typeof Storage !== 'undefined' && Storage.Images ? Storage.Images.getAll() : {}),
+                ...(typeof window !== 'undefined' && window.__EXAM_IMAGES__ ? window.__EXAM_IMAGES__ : {}),
                 ...(examData.images || {}),
-                ...(cfg.images || {}),
-                ...(typeof window !== 'undefined' && window.__EXAM_IMAGES__ ? window.__EXAM_IMAGES__ : {})
+                ...(cfg.images || {})
             };
 
             return {
