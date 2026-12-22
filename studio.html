@@ -563,7 +563,7 @@
         <div class="hidden md:flex items-center flex-1 max-w-sm mx-4">
             <div class="relative w-full">
                 <i data-lucide="search" class="w-4 h-4 text-black/60 absolute left-3 top-1/2 -translate-y-1/2"></i>
-                <input type="text" placeholder="Tìm kiếm đề thi, học sinh, câu hỏi..." class="neo-input pl-9 py-1.5 text-xs bg-white">
+                <input type="search" name="studio-search" autocomplete="off" placeholder="Tìm kiếm đề thi, học sinh, câu hỏi..." class="neo-input pl-9 py-1.5 text-xs bg-white">
             </div>
         </div>
 
@@ -1138,7 +1138,9 @@
     <div id="passwordModal" class="modal-overlay hidden">
         <div class="neo-modal-card">
             <div class="neo-modal-header"><h3 class="font-typewriter text-lg font-black text-black uppercase">Đổi mật khẩu</h3></div>
-            <div class="p-6 space-y-4">
+            <!-- Ô email ẩn để trình duyệt điền tài khoản vào đây, không điền nhầm vào ô tìm kiếm -->
+            <form class="p-6 space-y-4" onsubmit="savePassword(); return false;" autocomplete="on">
+                <input type="email" id="pwUser" name="username" autocomplete="username" readonly hidden>
                 <div>
                     <label for="pwOld" class="text-xs font-black text-black block mb-1">Mật khẩu hiện tại</label>
                     <input type="password" id="pwOld" class="neo-input" autocomplete="current-password">
@@ -1149,14 +1151,14 @@
                 </div>
                 <div>
                     <label for="pwNew2" class="text-xs font-black text-black block mb-1">Nhập lại mật khẩu mới</label>
-                    <input type="password" id="pwNew2" class="neo-input" autocomplete="new-password" onkeydown="if(event.key==='Enter') savePassword()">
+                    <input type="password" id="pwNew2" class="neo-input" autocomplete="new-password">
                 </div>
                 <p class="text-xs font-bold text-neutral-600">Quên mật khẩu hiện tại? Đăng xuất, rồi bấm "Quên mật khẩu?" ở trang đăng nhập để nhận email đặt lại.</p>
                 <div class="flex justify-end gap-2">
                     <button type="button" onclick="closePasswordModal()" class="neo-btn neo-btn-white neo-btn-sm">Hủy</button>
-                    <button type="button" id="pwSaveBtn" onclick="savePassword()" class="neo-btn neo-btn-mint neo-btn-sm">Lưu mật khẩu</button>
+                    <button type="submit" id="pwSaveBtn" class="neo-btn neo-btn-mint neo-btn-sm">Lưu mật khẩu</button>
                 </div>
-            </div>
+            </form>
         </div>
     </div>
 
@@ -1509,6 +1511,7 @@
         function openPasswordModal() {
             if (!Storage.isServer()) return showToast('Đổi mật khẩu cần máy chủ.', 'error');
             for (const id of ['pwOld', 'pwNew1', 'pwNew2']) document.getElementById(id).value = '';
+            document.getElementById('pwUser').value = Storage.Auth.getCurrentUser()?.email || '';
             document.getElementById('passwordModal').classList.remove('hidden');
             document.getElementById('pwOld').focus();
         }
