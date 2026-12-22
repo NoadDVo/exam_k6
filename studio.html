@@ -1118,7 +1118,11 @@
                     <input type="text" id="classNameInput" class="neo-input" maxlength="20" placeholder="6A1">
                 </div>
                 <div>
-                    <label for="classStudentsInput" class="text-xs font-black text-black block mb-1">Danh sách học sinh, mỗi dòng một em (dán được từ Excel)</label>
+                    <label for="classMaxAttempts" class="text-xs font-black text-black block mb-1">Số lần làm tối đa mỗi đề (0 = không giới hạn)</label>
+                    <input type="number" id="classMaxAttempts" class="neo-input" min="0" max="99" value="0">
+                </div>
+                <div>
+                    <label for="classStudentsInput" class="text-xs font-black text-black block mb-1">Danh sách học sinh, mỗi dòng một em (dán được từ Excel). Để trống thì học sinh chọn lớp rồi tự gõ tên.</label>
                     <textarea id="classStudentsInput" class="neo-input" rows="12" oninput="countClassStudents()" placeholder="Nguyễn Văn An&#10;Trần Thị Bình"></textarea>
                     <p id="classStudentsCount" class="text-xs font-bold text-neutral-600 mt-1"></p>
                 </div>
@@ -1188,7 +1192,7 @@
                     </div>
                     <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                         <div>
-                            <label class="font-typewriter text-xs font-black text-black uppercase block mb-1">Thời gian (phút)</label>
+                            <label id="cfgDurationLabel" class="font-typewriter text-xs font-black text-black uppercase block mb-1">Thời gian (phút)</label>
                             <input type="number" id="cfgDuration" value="90" class="neo-input">
                         </div>
                         <div>
@@ -1204,7 +1208,7 @@
                         </div>
                     </div>
 
-                    <p id="practiceHint" class="hidden text-xs font-bold text-neutral-700">Ôn luyện: không giới hạn giờ và số lần. Học sinh làm hết rồi nộp mới thấy điểm và đáp án như khi thi, sau đó làm lại được các câu sai. Lời giải hiện theo ô "xem đáp án" bên dưới.</p>
+                    <p id="practiceHint" class="hidden text-xs font-bold text-neutral-700">Ôn tập: đặt số phút (để 0 là không giới hạn giờ), hết giờ bài tự nộp. Học sinh nộp xong mới thấy điểm và đáp án như khi thi, sau đó làm lại được các câu sai. Số lần làm theo thiết lập của lớp (tab Lớp); đề không gắn lớp thì không giới hạn. Lời giải hiện theo ô "xem đáp án" bên dưới.</p>
 
                     <!-- Cấu hình thẩm mỹ (Font, Kiểu giấy, Màu giấy, Layout) -->
                     <div class="border-t-2 border-black/10 pt-3">
@@ -2533,6 +2537,15 @@
             } else {
                 document.getElementById('cfgCode').value = Storage.generateExamCode();
             }
+            // Ô thời gian: chế độ thi dùng số phút thi, ôn tập dùng số phút ôn tập
+            {
+                const box = document.getElementById('cfgDuration');
+                examDurationValue = String(box.value || 45);
+                practiceMinutesValue = String(currentParsedExam?.config?.practiceMinutes || 0);
+                delete box.dataset.mode;
+                toggleModeFields();
+                if (box.dataset.mode === 'practice') box.value = practiceMinutesValue;
+            }
 
             // Pre-fill tên giáo viên phụ trách (chỉ lưu nội bộ cho GV)
             const teacherInput = document.getElementById('cfgTeacher');
@@ -2632,10 +2645,20 @@
             });
         }
 
-        /** Ôn luyện không dùng thời gian và số lần thi */
+        /** Ôn tập: ô thời gian là số phút ôn tập (0 = không giới hạn); số lần làm theo lớp */
+        let examDurationValue = '90', practiceMinutesValue = '0';
         function toggleModeFields() {
             const practice = document.getElementById('cfgExamMode').value === 'practice';
-            for (const id of ['cfgDuration', 'cfgAttempts']) document.getElementById(id).disabled = practice;
+            const box = document.getElementById('cfgDuration');
+            if (box.dataset.mode && box.dataset.mode !== (practice ? 'practice' : 'exam')) {
+                // Đổi chế độ: giữ riêng giá trị của từng chế độ
+                if (practice) { examDurationValue = box.value; box.value = practiceMinutesValue; }
+                else { practiceMinutesValue = box.value; box.value = examDurationValue; }
+            }
+            box.dataset.mode = practice ? 'practice' : 'exam';
+            box.min = practice ? '0' : '1';
+            document.getElementById('cfgDurationLabel').textContent = practice ? 'Thời gian ôn tập (phút, 0 = không giới hạn)' : 'Thời gian (phút)';
+            document.getElementById('cfgAttempts').disabled = practice;
             document.getElementById('practiceHint').classList.toggle('hidden', !practice);
         }
 
@@ -2700,6 +2723,7 @@
 
         async function executeExamCreation() {
             if (isCreatingExam) return;
+            toggleModeFields(); // ô thời gian khớp với chế độ đang chọn
             isCreatingExam = true;
             try {
                 await createExam();
@@ -2748,7 +2772,8 @@
                 subject: document.getElementById('cfgSubject').value || 'Toán',
                 grade: document.getElementById('cfgGrade').value || 'Lớp 6',
                 teacher: document.getElementById('cfgTeacher')?.value?.trim() || '',
-                duration: parseInt(document.getElementById('cfgDuration').value) || 45,
+                duration: document.getElementById('cfgExamMode')?.value === 'practice' ? (parseInt(examDurationValue) || 45) : (parseInt(document.getElementById('cfgDuration').value) || 45),
+                practiceMinutes: document.getElementById('cfgExamMode')?.value === 'practice' ? Math.max(0, parseInt(document.getElementById('cfgDuration').value) || 0) : 0,
                 examMode: document.getElementById('cfgExamMode')?.value || 'exam',
                 maxAttempts: parseInt(document.getElementById('cfgAttempts').value) || 1,
                 showScore: document.getElementById('cfgShowScore').checked,
@@ -3217,7 +3242,8 @@
             grid.innerHTML = classList.length ? classList.map(c => `
                 <div class="neo-card p-5 bg-white">
                     <h3 class="font-black text-lg text-black">${escapeHtml(c.name)}</h3>
-                    <p class="text-sm font-bold text-neutral-600 mb-4">${c.students.length} học sinh</p>
+                    <p class="text-sm font-bold text-neutral-600">${c.students.length ? `${c.students.length} học sinh` : 'Chưa có danh sách, học sinh tự gõ tên'}</p>
+                    <p class="text-sm font-bold text-neutral-600 mb-4">${c.max_attempts ? `Tối đa ${c.max_attempts} lần mỗi đề` : 'Không giới hạn số lần'}</p>
                     <div class="flex gap-2">
                         <button type="button" onclick="openClassModal('${c.id}')" class="neo-btn neo-btn-white neo-btn-sm">Xem và sửa</button>
                         <button type="button" onclick="deleteClass('${c.id}')" class="neo-btn neo-btn-white neo-btn-sm">Xóa</button>
@@ -3231,6 +3257,7 @@
             editingClassId = cls ? id : null;
             document.getElementById('classModalTitle').textContent = cls ? `Sửa lớp ${cls.name}` : 'Thêm lớp';
             document.getElementById('classNameInput').value = cls?.name || '';
+            document.getElementById('classMaxAttempts').value = cls?.max_attempts || 0;
             document.getElementById('classStudentsInput').value = cls ? cls.students.map(s => s.name).join('\n') : '';
             countClassStudents();
             document.getElementById('classModal').classList.remove('hidden');
@@ -3253,14 +3280,13 @@
         function countClassStudents() {
             const names = readStudentNames();
             document.getElementById('classStudentsCount').textContent = names.length
-                ? `${names.length} học sinh. Em đầu: ${names[0]}; em cuối: ${names[names.length - 1]}` : 'Chưa có học sinh nào';
+                ? `${names.length} học sinh. Em đầu: ${names[0]}; em cuối: ${names[names.length - 1]}` : 'Để trống: học sinh chọn lớp rồi tự gõ họ tên';
         }
 
         async function saveClass() {
             const name = document.getElementById('classNameInput').value.trim();
             const names = readStudentNames();
             if (!name) return showToast('Vui lòng nhập tên lớp!', 'error');
-            if (!names.length) return showToast('Vui lòng nhập danh sách học sinh!', 'error');
 
             // Giữ mã của học sinh cũ để bài đã làm vẫn gắn đúng em.
             // Chỉ sửa dấu hoặc viết hoa cũng coi là cùng một em; tên khác hẳn là học sinh mới.
@@ -3270,11 +3296,12 @@
             const students = names.map(n => ({ name: n, id: take(s => s.name === n) }));
             for (const s of students) if (!s.id) s.id = take(x => plain(x.name) === plain(s.name));
 
-            const saved = await callServer('saveClass', { id: editingClassId, name, students });
+            const maxAttempts = Math.max(0, parseInt(document.getElementById('classMaxAttempts').value) || 0);
+            const saved = await callServer('saveClass', { id: editingClassId, name, students, maxAttempts });
             if (!saved) return;
             closeClassModal();
             await loadClasses();
-            showToast(`Đã lưu lớp ${name}: ${names.length} học sinh`, 'success');
+            showToast(names.length ? `Đã lưu lớp ${name}: ${names.length} học sinh` : `Đã lưu lớp ${name}. Học sinh sẽ chọn lớp rồi tự gõ tên.`, 'success');
         }
 
         async function deleteClass(id) {
@@ -3292,7 +3319,7 @@
             return classList.map(c => `
                 <label class="flex items-center gap-2 text-sm font-bold cursor-pointer py-1">
                     <input type="checkbox" name="${name}" value="${c.id}" ${selected.includes(c.id) ? 'checked' : ''} class="w-4 h-4 accent-black">
-                    ${escapeHtml(c.name)} <span class="text-xs text-neutral-500">(${c.students.length} em)</span>
+                    ${escapeHtml(c.name)} <span class="text-xs text-neutral-500">(${c.students.length ? `${c.students.length} em` : 'tự gõ tên'}, ${c.max_attempts ? `tối đa ${c.max_attempts} lần` : 'không giới hạn lần'})</span>
                 </label>`).join('');
         }
 
@@ -3318,12 +3345,13 @@
             Storage.Exams.update(assigningExam, { classIds });
             closeAssignModal();
             renderExamList();
-            showToast(classIds.length ? 'Đã gắn lớp. Học sinh sẽ chọn tên trong danh sách.' : 'Đã bỏ gắn lớp. Học sinh tự gõ họ tên.', 'success');
+            showToast(classIds.length ? 'Đã gắn lớp. Học sinh chọn lớp, rồi chọn tên trong danh sách (hoặc tự gõ tên nếu lớp chưa có danh sách).' : 'Đã bỏ gắn lớp. Học sinh tự gõ họ tên.', 'success');
         }
 
         /** Học sinh chưa làm, theo danh sách lớp gắn với đề */
         function renderNotStarted(classes, submissions, open) {
             const box = document.getElementById('notStarted');
+            classes = classes.filter(c => c.students.length); // lớp tự gõ tên thì không đối chiếu được
             box.classList.toggle('hidden', !classes.length);
             const seen = new Set([...submissions, ...open].map(x => x.studentId).filter(Boolean));
             document.getElementById('notStartedBody').innerHTML = classes.map(c => {

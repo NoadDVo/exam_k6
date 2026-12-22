@@ -179,8 +179,10 @@ const ExamRunner = (() => {
     if (subjEl) subjEl.textContent = `Môn: ${examData.config?.subject || examData.meta?.subject || 'Toán'} • ${examData.config?.grade || examData.meta?.grade || 'Lớp 6'}`;
 
     const durEl = document.getElementById('entryExamDuration');
-    if (durEl) durEl.innerHTML = (examData.config?.examMode || examData.examMode) === 'practice'
+    if (durEl) durEl.innerHTML = (examData.config?.examMode || examData.examMode) === 'practice' && !(Number(examData.config?.practiceMinutes) > 0)
       ? 'Không giới hạn giờ'
+      : (examData.config?.examMode || examData.examMode) === 'practice'
+      ? `<i data-lucide="clock" class="w-3.5 h-3.5 inline mr-1"></i>${examData.config.practiceMinutes} phút`
       : `<i data-lucide="clock" class="w-3.5 h-3.5 inline mr-1"></i>${examData.config?.duration || 45} phút`;
 
     const qCountEl = document.getElementById('entryExamTotalQuestions');
@@ -367,7 +369,8 @@ const ExamRunner = (() => {
     if (hasRoster()) {
       roster = getRosterChoice();
       if (!roster) {
-        alert('Vui lòng chọn lớp và chọn tên của bạn trong danh sách!');
+        const cls = examData.classes.find(c => c.id === document.getElementById('entryClassSelect').value);
+        alert(cls && !cls.students.length ? 'Vui lòng nhập họ và tên của bạn!' : 'Vui lòng chọn lớp và chọn tên của bạn trong danh sách!');
         return;
       }
       name = roster.name;
@@ -386,7 +389,7 @@ const ExamRunner = (() => {
       return;
     }
 
-    const totalDurMin = examData.config?.duration || examData.meta?.duration || 90;
+    const totalDurMin = isPractice() ? practiceLimit() : examData.config?.duration || examData.meta?.duration || 90;
     const totalSec = totalDurMin * 60;
 
     // Kiểm tra xem thí sinh có trùng với phiên trước không
@@ -399,7 +402,7 @@ const ExamRunner = (() => {
 
     const isSession = (p) => p && p.studentId &&
                           String(p.examCode).trim() === String(examData.examCode).trim() &&
-                          (!roster || p.rosterId === roster.rosterId) &&
+                          (!roster || (p.rosterId || null) === roster.rosterId) &&
                           p.studentName?.toLowerCase().trim() === name.toLowerCase() &&
                           (!p.studentClass || p.studentClass.toLowerCase().trim() === cls.toLowerCase());
     if (!isSession(prev)) {
@@ -428,8 +431,8 @@ const ExamRunner = (() => {
       startTimestamp = prev.startTimestamp || new Date(startTimeStr).getTime();
       deadlineTimestamp = prev.deadlineTimestamp || (startTimestamp + totalSec * 1000);
 
-      if (activeExamMode === 'exam') {
-        // Chế độ thi: Tính số giây còn lại theo thời gian thực (wall-clock time)
+      if (isTimed()) {
+        // Có giờ: Tính số giây còn lại theo thời gian thực (wall-clock time)
         const now = Date.now();
         savedRemaining = Math.round((deadlineTimestamp - now) / 1000);
       } else {
@@ -509,15 +512,15 @@ const ExamRunner = (() => {
       const localDraft = attempt.resumed === 'own' ? Storage.StudentSession.getDraft(activeExamCode, attempt.id) : null;
       // Cùng một máy thì bản nháp trên máy mới nhất; vào lại từ máy khác thì lấy bản trên máy chủ
       userAnswers = localDraft?.answers || attempt.answers || {};
-      const remaining = attempt.remainingSeconds; // ôn luyện: null, không giới hạn giờ
+      const remaining = attempt.remainingSeconds; // ôn luyện không giới hạn giờ: null
 
       session = {
         examCode: activeExamCode, studentName: name, studentClass: cls, studentId: attempt.id,
         classId: roster?.classId, rosterId: roster?.rosterId,
         attemptId: attempt.id, token: attempt.token || prev?.token, examMode: attempt.mode,
         startTime: attempt.startedAt, startTimestamp: Date.parse(attempt.startedAt),
-        deadlineTimestamp: attempt.mode === 'exam' ? now + remaining * 1000 : null,
-        totalSeconds: (examData.config?.duration || 45) * 60,
+        deadlineTimestamp: typeof remaining === 'number' ? now + remaining * 1000 : null,
+        totalSeconds: (attempt.mode === 'practice' ? practiceLimit() : examData.config?.duration || 45) * 60,
         remainingSeconds: remaining, questionOrder: attempt.questionOrder,
         // Tải lại trang không làm mất số lần vi phạm đã ghi nhận
         violationBase: Math.max(attempt.violations || 0, localDraft?.violations || 0)
@@ -559,6 +562,10 @@ const ExamRunner = (() => {
       (cls ? rosterNames(cls).map(s => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.label)}</option>`).join('') : '');
     select.value = studentId;
     if (select.selectedIndex < 0) select.value = '';
+    // Lớp chưa có danh sách tên thì học sinh tự gõ tên
+    const typed = Boolean(cls && !cls.students.length);
+    document.getElementById('entryNameSelectBox')?.classList.toggle('hidden', typed);
+    document.getElementById('entryRosterNameBox')?.classList.toggle('hidden', !typed);
   };
 
   const setupRoster = (prev) => {
@@ -573,11 +580,17 @@ const ExamRunner = (() => {
     select.value = known ? known.id : (examData.classes.length === 1 ? examData.classes[0].id : '');
     select.onchange = () => fillRosterNames();
     fillRosterNames(known ? prev.rosterId : '');
+    const nameInput = document.getElementById('entryRosterName');
+    if (nameInput && known && !known.students.length) nameInput.value = prev.studentName || '';
   };
 
   /** Học sinh đang chọn trong danh sách, hoặc null nếu chưa chọn đủ */
   const getRosterChoice = () => {
     const cls = examData.classes.find(c => c.id === document.getElementById('entryClassSelect').value);
+    if (cls && !cls.students.length) {
+      const name = document.getElementById('entryRosterName').value.trim().replace(/\s+/g, ' ');
+      return name ? { classId: cls.id, rosterId: null, name, cls: cls.name } : null;
+    }
     const student = cls?.students.find(s => s.id === document.getElementById('entryNameSelect').value);
     return student ? { classId: cls.id, rosterId: student.id, name: student.name, cls: cls.name } : null;
   };
@@ -588,6 +601,10 @@ const ExamRunner = (() => {
   let practice = null; // { attempt: {attemptId, token}, checked: {qId: kết quả}, exam: đề đầy đủ, redo: boolean }
 
   const isPractice = () => activeExamMode === 'practice';
+  /** Số phút của bài ôn tập, 0 = không giới hạn */
+  const practiceLimit = () => Number(examData?.config?.practiceMinutes) || 0;
+  /** Bài này có đếm giờ không */
+  const isTimed = () => !isPractice() || practiceLimit() > 0;
 
   /** Kiểm tra một câu: máy chủ chấm nếu có máy chủ, nếu không thì chấm tại chỗ */
   const requestCheck = async (qId) => {
@@ -860,9 +877,9 @@ const ExamRunner = (() => {
     const remText = typeof ExamTimer !== 'undefined' ? ExamTimer.format(ExamTimer.getRemaining()) : '';
     const modeDesc = activeExamMode === 'exam' 
       ? 'Chế độ Thi: Đồng hồ vẫn chạy theo thời gian thực' 
-      : 'Chế độ Ôn tập: Bài làm được giữ lại để làm tiếp';
+      : isTimed() ? 'Chế độ Ôn tập: Bài làm được giữ lại, đồng hồ vẫn chạy' : 'Chế độ Ôn tập: Bài làm được giữ lại để làm tiếp';
 
-    if (confirm(`Bạn có muốn tạm dừng để kiểm tra hoặc đổi thông tin thí sinh?\n\n• ${modeDesc}.${isPractice() ? '' : `\n• Thời gian còn lại: ${remText}.`}`)) {
+    if (confirm(`Bạn có muốn tạm dừng để kiểm tra hoặc đổi thông tin thí sinh?\n\n• ${modeDesc}.${isTimed() ? `\n• Thời gian còn lại: ${remText}.` : ''}`)) {
       ExamTimer.stop();
       AntiCheat.stop();
       pushDraft(true);
@@ -886,7 +903,9 @@ const ExamRunner = (() => {
     } else {
       confirmMsg = `📖 BẠN ĐANG Ở CHẾ ĐỘ ÔN TẬP!\n\n` +
         `• Toàn bộ bài làm đã được lưu lại.\n` +
-        `• Bạn có thể vào lại bất cứ lúc nào để tiếp tục làm bài.\n\n` +
+        (isTimed()
+          ? `• Đồng hồ vẫn chạy khi bạn thoát (còn lại: ${remText}). Hết giờ bài sẽ tự nộp.\n\n`
+          : `• Bạn có thể vào lại bất cứ lúc nào để tiếp tục làm bài.\n\n`) +
         `Bạn có muốn thoát phòng thi không?`;
     }
 
@@ -1045,11 +1064,11 @@ const ExamRunner = (() => {
       }
     }
 
-    const durationMinutes = examData.config?.duration || examData.meta?.duration || 90;
+    const durationMinutes = isPractice() ? practiceLimit() : examData.config?.duration || examData.meta?.duration || 90;
     const totalSec = durationMinutes * 60;
 
-    if (activeExamMode === 'exam') {
-      // CHẾ ĐỘ THI: Tính thời gian còn lại theo thời gian thực (wall-clock time)
+    if (isTimed()) {
+      // CÓ GIỜ (thi, hoặc ôn tập có giới hạn): Tính thời gian còn lại theo thời gian thực
       const now = Date.now();
       const deadline = session.deadlineTimestamp || (new Date(session.startTime).getTime() + totalSec * 1000);
       resumeRemaining = Math.round((deadline - now) / 1000);
@@ -1059,8 +1078,8 @@ const ExamRunner = (() => {
         submitExam(true);
         return;
       }
-    } else {
-      // ÔN LUYỆN: không giới hạn giờ
+    }
+    if (isPractice()) {
       practice = {
         attempt: { attemptId: session.attemptId, token: session.token },
         exam: examData, checked: {}, redo: false
@@ -1092,13 +1111,16 @@ const ExamRunner = (() => {
     if (isPractice()) {
       startPractice();
       if (typeof lucide !== 'undefined') lucide.createIcons();
-      return;
-    }
-    practice = null;
-    document.body.classList.remove('practice-mode');
+      if (!isTimed()) return;
+      // Ôn tập có giờ: hiện đồng hồ, hết giờ tự nộp, không bật chống gian lận
+      document.getElementById('timerPill')?.classList.remove('hidden');
+    } else {
+      practice = null;
+      document.body.classList.remove('practice-mode');
 
-    // 5. Khởi động bảo mật phòng thi (Chống chuột phải & chống chụp màn hình)
-    AntiCheat.start();
+      // 5. Khởi động bảo mật phòng thi (Chống chuột phải & chống chụp màn hình)
+      AntiCheat.start();
+    }
 
     // 6. Bắt đầu đếm ngược thời gian
     ExamTimer.start(

@@ -33,7 +33,7 @@ const remainingOf = (attempt) => attempt.deadline
 /** Các lớp được gắn với đề: chỉ gồm tên lớp và họ tên, không có dữ liệu nào khác */
 const getClasses = async (ids) => {
   if (!Array.isArray(ids) || !ids.length) return [];
-  return rest('GET', 'classes', { id: `in.(${ids.join(',')})`, select: 'id,name,students', order: 'name.asc' });
+  return rest('GET', 'classes', { id: `in.(${ids.join(',')})`, select: 'id,name,students,max_attempts', order: 'name.asc' });
 };
 
 /** Kết quả trả về sau khi nộp, theo đúng thiết lập hiện điểm / hiện đáp án của giáo viên */
@@ -80,16 +80,24 @@ module.exports = route({
     let name = cleanName(body.studentName, 80), cls = cleanName(body.studentClass, 20);
     let nameKey = toKey(name), classKey = toKey(cls), roster = {};
     const classes = await getClasses(row.class_ids);
+    let limit = null; // số lần làm tối đa theo lớp
     if (classes.length) {
       // Đề có danh sách lớp: chỉ nhận học sinh có trong danh sách
       const group = classes.find(c => c.id === body.classId);
-      const student = group?.students.find(s => s.id === body.studentId);
-      if (!student) throw new ApiError(403, 'not_in_class', 'Hãy chọn lớp và tên của bạn trong danh sách. Nếu không thấy tên, báo giáo viên.');
-      name = student.name;
+      if (!group) throw new ApiError(403, 'not_in_class', 'Hãy chọn lớp của bạn trong danh sách.');
       cls = group.name;
-      nameKey = `#${student.id}`;
       classKey = `#${group.id}`;
-      roster = { class_id: group.id, student_id: student.id };
+      limit = Number(group.max_attempts) || 0;
+      if (group.students.length) {
+        const student = group.students.find(s => s.id === body.studentId);
+        if (!student) throw new ApiError(403, 'not_in_class', 'Hãy chọn lớp và tên của bạn trong danh sách. Nếu không thấy tên, báo giáo viên.');
+        name = student.name;
+        nameKey = `#${student.id}`;
+        roster = { class_id: group.id, student_id: student.id };
+      } else {
+        // Lớp chưa có danh sách tên: học sinh chọn lớp rồi tự gõ họ tên
+        roster = { class_id: group.id };
+      }
     }
     if (!name || !cls) throw new ApiError(400, 'name', 'Vui lòng nhập họ tên và lớp.');
     const who = { exam_code: `eq.${row.code}`, name_key: `eq.${nameKey}`, class_key: `eq.${classKey}` };
@@ -129,20 +137,23 @@ module.exports = route({
     // 3. Bắt đầu bài mới
     if (!row.is_active) throw new ApiError(403, 'closed', 'Đề thi này hiện đang đóng.');
     const mode = exam.config?.examMode === 'practice' ? 'practice' : 'exam';
-    const max = Number(exam.config?.maxAttempts) || 0;
-    if (mode === 'exam' && max > 0) {
+    // Đề gắn lớp: theo số lần của lớp (cả thi và ôn tập). Không gắn lớp: theo thiết lập của đề (chỉ khi thi)
+    const max = limit !== null ? limit : mode === 'exam' ? Number(exam.config?.maxAttempts) || 0 : 0;
+    if (max > 0) {
       const done = await rest('GET', 'attempts', { ...who, submitted_at: 'not.is.null', select: 'id' });
       if (done.length >= max) throw new ApiError(403, 'max_attempts', `Bạn đã dùng hết ${max} lần làm bài cho đề này. Vui lòng liên hệ giáo viên!`);
     }
-    const seconds = Math.max(1, Math.round((Number(exam.config?.duration) || 45) * 60));
+    // Ôn tập: có giờ nếu giáo viên đặt số phút (0 = không giới hạn)
+    const minutes = mode === 'exam' ? Number(exam.config?.duration) || 45 : Number(exam.config?.practiceMinutes) || 0;
+    const seconds = Math.max(1, Math.round(minutes * 60));
     const now = Date.now();
     try {
       const [created] = await rest('POST', 'attempts', {}, {
         exam_code: row.code, token_hash: hash(token), student_name: name, student_class: cls,
         name_key: nameKey, class_key: classKey, ...roster, mode,
         started_at: new Date(now).toISOString(),
-        deadline: mode === 'exam' ? new Date(now + seconds * 1000).toISOString() : null,
-        remaining_seconds: mode === 'exam' ? seconds : null, question_order: X.makeOrder(exam)
+        deadline: minutes > 0 ? new Date(now + seconds * 1000).toISOString() : null,
+        remaining_seconds: minutes > 0 ? seconds : null, question_order: X.makeOrder(exam)
       });
       return open(created, { token });
     } catch (err) {

@@ -55,6 +55,8 @@ create index if not exists classes_owner_idx on public.classes (owner, name);
 
 -- Đề gắn với lớp nào thì học sinh chọn tên trong danh sách lớp đó; rỗng = học sinh tự gõ tên
 alter table public.exams    add column if not exists class_ids  jsonb not null default '[]'::jsonb;
+-- Số lần làm tối đa của học sinh lớp này với mỗi đề (0 = không giới hạn)
+alter table public.classes  add column if not exists max_attempts integer not null default 0;
 alter table public.attempts add column if not exists class_id   uuid;
 alter table public.attempts add column if not exists student_id text;
 

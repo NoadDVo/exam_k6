@@ -367,9 +367,14 @@
                     <label for="entryClassSelect" class="font-typewriter text-xs font-black text-black uppercase block mb-1">Lớp</label>
                     <select id="entryClassSelect" class="neo-select w-full"></select>
                 </div>
-                <div>
+                <div id="entryNameSelectBox">
                     <label for="entryNameSelect" class="font-typewriter text-xs font-black text-black uppercase block mb-1">Họ và tên</label>
                     <select id="entryNameSelect" class="neo-select w-full"></select>
+                </div>
+                <div id="entryRosterNameBox" class="hidden">
+                    <label for="entryRosterName" class="font-typewriter text-xs font-black text-black uppercase block mb-1">Họ và tên</label>
+                    <input type="text" id="entryRosterName" class="neo-input w-full" maxlength="80" placeholder="Nhập họ và tên của bạn"
+                        onkeydown="if(event.key==='Enter') ExamRunner.startExamFromEntry()">
                 </div>
             </div>
 

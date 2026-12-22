@@ -354,6 +354,7 @@ const Storage = (() => {
                 config: {
                     duration: cfg.duration || 45,
                     maxAttempts: cfg.maxAttempts || 1,
+                    practiceMinutes: Math.max(0, Number(cfg.practiceMinutes) || 0),
                     showScore: cfg.showScore !== false,
                     showAnswers: cfg.showAnswers !== false,
                     shuffleQuestions: cfg.shuffleQuestions || false,

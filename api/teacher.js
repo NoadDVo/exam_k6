@@ -48,7 +48,7 @@ const ownExam = async (code, me, select = 'code,owner') => {
 
 const toInfo = (exam) => ({
   title: exam.config.title || 'Đề thi', subject: exam.config.subject || 'Toán', grade: exam.config.grade || '',
-  duration: exam.config.duration, examMode: exam.config.examMode, questionCount: exam.questions.length
+  duration: exam.config.duration, practiceMinutes: exam.config.practiceMinutes, examMode: exam.config.examMode, questionCount: exam.questions.length
 });
 
 const cleanExam = (input, me) => {
@@ -61,6 +61,7 @@ const cleanExam = (input, me) => {
   delete cfg.images;
   cfg.duration = Math.max(1, Math.min(600, Number(cfg.duration) || 45));
   cfg.maxAttempts = Math.max(0, Math.min(99, Math.trunc(Number(cfg.maxAttempts)) || 0));
+  cfg.practiceMinutes = Math.max(0, Math.min(600, Math.trunc(Number(cfg.practiceMinutes)) || 0));
   cfg.examMode = cfg.examMode === 'practice' ? 'practice' : 'exam';
   const { images, ...rest_ } = input;
   const data = { ...rest_, examCode: code, config: cfg, examMode: cfg.examMode, createdBy: me.email };
@@ -184,10 +185,11 @@ module.exports = route({
   }),
 
   listClasses: withTeacher(async (_, me) => ({
-    classes: await rest('GET', 'classes', { owner: `eq.${me.email}`, select: 'id,name,students', order: 'name.asc' })
+    classes: await rest('GET', 'classes', { owner: `eq.${me.email}`, select: 'id,name,students,max_attempts', order: 'name.asc' })
   })),
 
-  saveClass: withTeacher(async ({ id, name, students }, me) => {
+  saveClass: withTeacher(async ({ id, name, students, maxAttempts }, me) => {
+    const max_attempts = Math.max(0, Math.min(99, Math.trunc(Number(maxAttempts)) || 0));
     const title = cleanText(name, 20);
     if (!title) throw new ApiError(400, 'name', 'Vui lòng nhập tên lớp.');
     const old = id ? await ownClass(id, me) : null;
@@ -199,10 +201,9 @@ module.exports = route({
       const keep = known.delete(s.id); // mỗi mã chỉ dùng cho một em
       list.push({ id: keep ? s.id : crypto.randomBytes(6).toString('hex'), name: studentName });
     }
-    if (!list.length) throw new ApiError(400, 'students', 'Danh sách học sinh đang trống.');
     const [saved] = old
-      ? await rest('PATCH', 'classes', { id: `eq.${old.id}` }, { name: title, students: list })
-      : await rest('POST', 'classes', {}, { owner: me.email, name: title, students: list });
+      ? await rest('PATCH', 'classes', { id: `eq.${old.id}` }, { name: title, students: list, max_attempts })
+      : await rest('POST', 'classes', {}, { owner: me.email, name: title, students: list, max_attempts });
     return { id: saved.id };
   }),
 
