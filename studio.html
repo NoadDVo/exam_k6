@@ -586,6 +586,9 @@
                 <div class="w-8 h-8 rounded-lg bg-white border-2 border-black flex items-center justify-center font-typewriter font-black text-xs text-black shadow-[2px_2px_0px_#000]" id="userAvatarBtn">?</div>
                 <span class="text-xs font-black text-black hidden lg:block" id="userNameDisplay">...</span>
             </div>
+            <button onclick="openPasswordModal()" class="neo-btn neo-btn-sm neo-btn-white" title="Đổi mật khẩu">
+                <i data-lucide="key-round" class="w-3.5 h-3.5"></i>
+            </button>
             <button onclick="handleLogout()" class="neo-btn neo-btn-sm neo-btn-danger" title="Đăng xuất">
                 <i data-lucide="log-out" class="w-3.5 h-3.5"></i>
             </button>
@@ -1132,6 +1135,31 @@
     <!-- ====================================================
          MODAL: TẠO ĐỀ THI ONLINE (NEO-BRUTALIST)
     ==================================================== -->
+    <div id="passwordModal" class="modal-overlay hidden">
+        <div class="neo-modal-card">
+            <div class="neo-modal-header"><h3 class="font-typewriter text-lg font-black text-black uppercase">Đổi mật khẩu</h3></div>
+            <div class="p-6 space-y-4">
+                <div>
+                    <label for="pwOld" class="text-xs font-black text-black block mb-1">Mật khẩu hiện tại</label>
+                    <input type="password" id="pwOld" class="neo-input" autocomplete="current-password">
+                </div>
+                <div>
+                    <label for="pwNew1" class="text-xs font-black text-black block mb-1">Mật khẩu mới (ít nhất 8 ký tự)</label>
+                    <input type="password" id="pwNew1" class="neo-input" autocomplete="new-password">
+                </div>
+                <div>
+                    <label for="pwNew2" class="text-xs font-black text-black block mb-1">Nhập lại mật khẩu mới</label>
+                    <input type="password" id="pwNew2" class="neo-input" autocomplete="new-password" onkeydown="if(event.key==='Enter') savePassword()">
+                </div>
+                <p class="text-xs font-bold text-neutral-600">Quên mật khẩu hiện tại? Đăng xuất, rồi bấm "Quên mật khẩu?" ở trang đăng nhập để nhận email đặt lại.</p>
+                <div class="flex justify-end gap-2">
+                    <button type="button" onclick="closePasswordModal()" class="neo-btn neo-btn-white neo-btn-sm">Hủy</button>
+                    <button type="button" id="pwSaveBtn" onclick="savePassword()" class="neo-btn neo-btn-mint neo-btn-sm">Lưu mật khẩu</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <div id="classModal" class="modal-overlay hidden">
         <div class="neo-modal-card">
             <div class="neo-modal-header"><h3 id="classModalTitle" class="font-typewriter text-lg font-black text-black uppercase">Thêm lớp</h3></div>
@@ -1473,6 +1501,36 @@
                 }
                 return null;
             }
+        }
+
+        // ============================================================
+        // ĐỔI MẬT KHẨU
+        // ============================================================
+        function openPasswordModal() {
+            if (!Storage.isServer()) return showToast('Đổi mật khẩu cần máy chủ.', 'error');
+            for (const id of ['pwOld', 'pwNew1', 'pwNew2']) document.getElementById(id).value = '';
+            document.getElementById('passwordModal').classList.remove('hidden');
+            document.getElementById('pwOld').focus();
+        }
+
+        function closePasswordModal() {
+            document.getElementById('passwordModal').classList.add('hidden');
+        }
+
+        async function savePassword() {
+            const oldPassword = document.getElementById('pwOld').value;
+            const p1 = document.getElementById('pwNew1').value;
+            const p2 = document.getElementById('pwNew2').value;
+            if (!oldPassword) return showToast('Nhập mật khẩu hiện tại.', 'error');
+            if (p1.length < 8) return showToast('Mật khẩu mới cần ít nhất 8 ký tự.', 'error');
+            if (p1 !== p2) return showToast('Hai lần nhập mật khẩu mới không giống nhau.', 'error');
+            const btn = document.getElementById('pwSaveBtn');
+            btn.disabled = true;
+            const ok = await callServer('changePassword', { oldPassword, password: p1 });
+            btn.disabled = false;
+            if (!ok) return;
+            closePasswordModal();
+            showToast('Đã đổi mật khẩu. Lần sau đăng nhập bằng mật khẩu mới.', 'success');
         }
 
         async function initStudio() {

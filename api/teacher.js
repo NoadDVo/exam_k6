@@ -104,7 +104,62 @@ const toSubmission = (a) => ({
   details: a.result?.details || [], violations: a.violations, isTimeOut: a.is_timeout, submittedAt: a.submitted_at
 });
 
+// ---------- Mật khẩu ----------
+const newPassword = (value) => {
+  const p = String(value || '');
+  if (p.length < 8) throw new ApiError(400, 'weak_password', 'Mật khẩu mới cần ít nhất 8 ký tự.');
+  if (p.length > 72) throw new ApiError(400, 'weak_password', 'Mật khẩu mới dài quá 72 ký tự.');
+  return p;
+};
+
+/** Đổi mật khẩu trên Supabase bằng phiên của chính người đó */
+const setPassword = async (token, password) => {
+  const r = await auth('PUT', 'user', { token, body: { password } });
+  if (r.ok) return;
+  const code = r.data?.error_code || r.data?.code;
+  if (code === 'same_password') throw new ApiError(400, 'same_password', 'Mật khẩu mới phải khác mật khẩu cũ.');
+  if (code === 'weak_password') throw new ApiError(400, 'weak_password', 'Mật khẩu mới quá yếu. Hãy dùng mật khẩu dài hơn, có cả chữ và số.');
+  if (r.status === 429) throw new ApiError(429, 'rate', 'Thử quá nhiều lần. Vui lòng đợi ít phút.');
+  throw new ApiError(502, 'auth', 'Không đổi được mật khẩu. Vui lòng thử lại.');
+};
+
+const siteUrl = (req) => {
+  const host = req.headers['x-forwarded-host'] || req.headers.host;
+  const proto = String(req.headers['x-forwarded-proto'] || 'https').split(',')[0].trim();
+  return `${proto}://${host}`;
+};
+
 module.exports = route({
+  /** Quên mật khẩu: Supabase gửi email có đường dẫn đặt mật khẩu mới về trang đăng nhập */
+  forgotPassword: async ({ email }, req) => {
+    const account = String(email || '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(account)) throw new ApiError(400, 'email', 'Vui lòng nhập đúng email đăng nhập.');
+    // Chỉ gửi cho email có trong danh sách giáo viên; trả lời giống nhau để người lạ không dò được email
+    if (await findTeacher(account)) {
+      const r = await auth('POST', `recover?redirect_to=${encodeURIComponent(`${siteUrl(req)}/index.html`)}`, { body: { email: account } });
+      if (r.status === 429) throw new ApiError(429, 'rate', 'Vừa gửi email rồi. Vui lòng đợi ít phút rồi thử lại.');
+      if (!r.ok) {
+        console.error('[recover]', r.status, r.data);
+        throw new ApiError(502, 'mail', 'Hệ thống chưa gửi được email. Nhờ người quản trị kiểm tra phần gửi thư (SMTP) của Supabase.');
+      }
+    }
+    return { ok: true };
+  },
+
+  /** Mở đường dẫn trong email rồi đặt mật khẩu mới */
+  resetPassword: async ({ accessToken, password }) => {
+    const p = newPassword(password);
+    const token = String(accessToken || '');
+    const expired = new ApiError(400, 'link', 'Đường dẫn đã hết hạn hoặc đã dùng rồi. Hãy bấm "Quên mật khẩu" để nhận email mới.');
+    if (!token || token.length > 4000) throw expired;
+    const u = await auth('GET', 'user', { token });
+    if (!u.ok || !u.data?.email) throw expired;
+    if (!await findTeacher(u.data.email)) throw new ApiError(403, 'not_teacher', 'Tài khoản này chưa được thêm vào danh sách giáo viên.');
+    await setPassword(token, p);
+    await auth('POST', 'logout?scope=local', { token }).catch(() => {});
+    return { ok: true, email: u.data.email };
+  },
+
   login: async ({ email, password }, req, res) => {
     const account = String(email || '').trim().toLowerCase();
     if (!account || !password) throw new ApiError(400, 'login', 'Vui lòng nhập email và mật khẩu.');
@@ -128,6 +183,16 @@ module.exports = route({
   },
 
   me: withTeacher(async (_, me) => ({ user: { email: me.email, name: me.name, role: 'teacher' } })),
+
+  /** Đang đăng nhập: nhập mật khẩu cũ để đổi sang mật khẩu mới */
+  changePassword: withTeacher(async ({ oldPassword, password }, me) => {
+    const p = newPassword(password);
+    const r = await auth('POST', 'token?grant_type=password', { body: { email: me.email, password: String(oldPassword || '') } });
+    if (r.status === 429) throw new ApiError(429, 'rate', 'Thử quá nhiều lần. Vui lòng đợi ít phút.');
+    if (!r.ok || !r.data?.access_token) throw new ApiError(400, 'wrong_password', 'Mật khẩu hiện tại không đúng.');
+    await setPassword(r.data.access_token, p);
+    return { ok: true };
+  }),
 
   listExams: withTeacher(async (_, me) => {
     const rows = await rest('GET', 'exams', {

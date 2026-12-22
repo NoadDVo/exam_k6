@@ -21,6 +21,14 @@ insert into public.teachers (email, name) values
 
 Ai không có trong bảng này thì không vào được Studio, dù có tài khoản.
 
+### Đổi mật khẩu, quên mật khẩu
+
+- Đang đăng nhập: bấm nút chìa khóa cạnh nút Đăng xuất trong Studio.
+- Quên mật khẩu: ở trang đăng nhập, nhập email vào ô Tài khoản rồi bấm **Quên mật khẩu?**. Email đến có đường dẫn mở lại trang web để đặt mật khẩu mới.
+- Để email gửi được, trong Supabase cần:
+  1. **Authentication > URL Configuration**: Site URL là địa chỉ trang web (ví dụ `https://examnoaddvo.vercel.app`), và thêm `https://examnoaddvo.vercel.app/**` vào Redirect URLs.
+  2. **Authentication > Emails > SMTP Settings**: bật Custom SMTP. Máy gửi thư có sẵn của Supabase chỉ gửi cho thành viên của project và rất ít thư mỗi giờ. Có thể dùng Gmail: host `smtp.gmail.com`, port `465`, tên đăng nhập là địa chỉ Gmail, mật khẩu là **mật khẩu ứng dụng** (App Password) tạo trong tài khoản Google, không phải mật khẩu Gmail.
+
 ## 3. Khai báo khóa trên Vercel
 
 Trong project của trang thi trên Vercel, mở **Settings > Environment Variables**, thêm hai biến cho môi trường Production:

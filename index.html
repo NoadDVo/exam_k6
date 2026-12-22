@@ -180,6 +180,33 @@
                     <i data-lucide="shield-check" class="w-4 h-4"></i>
                     <span>Đăng Nhập Quản Lý</span>
                 </button>
+                <button type="button" id="forgotBtn" onclick="handleForgotPassword()" class="w-full text-xs font-bold text-neutral-600 underline hover:text-black">
+                    Quên mật khẩu?
+                </button>
+            </div>
+
+            <!-- ===== ĐẶT MẬT KHẨU MỚI (mở từ đường dẫn trong email) ===== -->
+            <div id="resetForm" class="auth-form hidden space-y-4">
+                <div class="mb-4">
+                    <h2 class="font-typewriter text-base font-black text-black uppercase">Đặt mật khẩu mới</h2>
+                    <p class="text-xs font-semibold text-neutral-500 mt-0.5">Nhập mật khẩu mới (ít nhất 8 ký tự) rồi đăng nhập lại.</p>
+                </div>
+                <div>
+                    <label for="resetPassword1" class="font-typewriter text-[11px] font-black text-black uppercase block mb-1">Mật khẩu mới</label>
+                    <input type="password" id="resetPassword1" class="neo-input" autocomplete="new-password" minlength="8">
+                </div>
+                <div>
+                    <label for="resetPassword2" class="font-typewriter text-[11px] font-black text-black uppercase block mb-1">Nhập lại mật khẩu mới</label>
+                    <input type="password" id="resetPassword2" class="neo-input" autocomplete="new-password" minlength="8"
+                        onkeydown="if(event.key==='Enter') handleResetPassword()">
+                </div>
+                <button type="button" id="resetBtn" onclick="handleResetPassword()" class="neo-btn neo-btn-yellow w-full py-3 text-sm uppercase tracking-wider mt-2">
+                    <i data-lucide="key-round" class="w-4 h-4"></i>
+                    <span>Lưu mật khẩu mới</span>
+                </button>
+                <button type="button" onclick="closeResetForm()" class="w-full text-xs font-bold text-neutral-600 underline hover:text-black">
+                    Quay lại đăng nhập
+                </button>
             </div>
 
             <!-- ===== HỌC SINH FORM ===== -->
@@ -248,8 +275,78 @@
         // ============================================================
         document.addEventListener('DOMContentLoaded', () => {
             lucide.createIcons();
-            checkAutoLogin();
+            if (!openResetFromLink()) checkAutoLogin();
         });
+        window.addEventListener('hashchange', () => openResetFromLink());
+
+        // ============================================================
+        // QUÊN MẬT KHẨU / ĐẶT MẬT KHẨU MỚI
+        // ============================================================
+        let resetToken = null;
+
+        /** Đường dẫn trong email đưa về trang này kèm mã đặt lại mật khẩu (sau dấu #) */
+        function openResetFromLink() {
+            const params = new URLSearchParams(location.hash.slice(1));
+            if (!params.get('access_token') && !params.get('error')) return false;
+            history.replaceState(null, '', location.pathname); // không để mã nằm trên thanh địa chỉ
+            if (params.get('error')) {
+                closeResetForm();
+                showToast('Đường dẫn đã hết hạn hoặc đã dùng rồi. Hãy bấm "Quên mật khẩu" để nhận email mới.', 'error');
+                return false;
+            }
+            if (params.get('type') !== 'recovery') return false;
+            resetToken = params.get('access_token');
+            document.querySelectorAll('.auth-form').forEach(el => el.classList.add('hidden'));
+            document.getElementById('resetForm').classList.remove('hidden');
+            document.getElementById('resetPassword1').focus();
+            return true;
+        }
+
+        function closeResetForm() {
+            resetToken = null;
+            document.getElementById('resetForm').classList.add('hidden');
+            switchTab('teacher');
+        }
+
+        async function handleForgotPassword() {
+            const email = document.getElementById('teacherEmail').value.trim();
+            if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+                document.getElementById('teacherEmail').focus();
+                return showToast('Nhập email đăng nhập vào ô Tài khoản rồi bấm "Quên mật khẩu".', 'error');
+            }
+            if (await Api.mode() !== 'server') return showToast('Chức năng này cần máy chủ.', 'error');
+            const btn = document.getElementById('forgotBtn');
+            btn.disabled = true;
+            try {
+                await Api.teacher('forgotPassword', { email });
+                showToast(`Đã gửi email đặt lại mật khẩu tới ${email} (nếu đây là email giáo viên). Mở thư, kể cả mục Spam, và bấm vào đường dẫn.`, 'success');
+            } catch (err) {
+                showToast(err.message, 'error');
+            } finally {
+                setTimeout(() => { btn.disabled = false; }, 30000);
+            }
+        }
+
+        async function handleResetPassword() {
+            const p1 = document.getElementById('resetPassword1').value;
+            const p2 = document.getElementById('resetPassword2').value;
+            if (p1.length < 8) return showToast('Mật khẩu mới cần ít nhất 8 ký tự.', 'error');
+            if (p1 !== p2) return showToast('Hai lần nhập mật khẩu không giống nhau.', 'error');
+            const btn = document.getElementById('resetBtn');
+            btn.disabled = true;
+            try {
+                const { email } = await Api.teacher('resetPassword', { accessToken: resetToken, password: p1 });
+                closeResetForm();
+                document.getElementById('teacherEmail').value = email || '';
+                document.getElementById('teacherPassword').value = '';
+                document.getElementById('teacherPassword').focus();
+                showToast('Đã đổi mật khẩu. Hãy đăng nhập bằng mật khẩu mới.', 'success');
+            } catch (err) {
+                showToast(err.message, 'error');
+            } finally {
+                btn.disabled = false;
+            }
+        }
 
         /**
          * Kiểm tra nếu đã đăng nhập → chuyển thẳng vào studio
