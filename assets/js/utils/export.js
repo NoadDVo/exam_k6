@@ -14,7 +14,7 @@ const Exporter = (() => {
      * @param {Array} submissions - Danh sách bài nộp
      * @param {string} examTitle - Tên đề thi
      */
-    const exportToExcel = (submissions, examTitle = 'Ket qua thi') => {
+    const exportToExcel = (submissions, examTitle = 'Ket qua thi', byClass = null) => {
         if (typeof XLSX === 'undefined') {
             alert('Thư viện SheetJS chưa được tải!');
             return;
@@ -24,6 +24,7 @@ const Exporter = (() => {
             'STT': idx + 1,
             'Họ và tên': s.studentName || '',
             'Lớp': s.studentClass || '',
+            'Lần làm': s.attempts ? `${s.attemptNo}/${s.attempts}` : '',
             'Điểm': s.score ?? '',
             'Số câu đúng': s.correctCount ?? '',
             'Tổng số câu': s.totalCount ?? '',
@@ -38,6 +39,7 @@ const Exporter = (() => {
             { wch: 6 },  // STT
             { wch: 26 }, // Họ và tên
             { wch: 12 }, // Lớp
+            { wch: 9 },  // Lần làm
             { wch: 10 }, // Điểm
             { wch: 15 }, // Số câu đúng
             { wch: 15 }, // Tổng số câu
@@ -66,6 +68,12 @@ const Exporter = (() => {
 
         const wsSummary = XLSX.utils.json_to_sheet(summaryRows);
         XLSX.utils.book_append_sheet(wb, wsSummary, 'Thống kê');
+
+        if (Array.isArray(byClass) && byClass.length) {
+            const wsClass = XLSX.utils.json_to_sheet(byClass);
+            wsClass['!cols'] = Object.keys(byClass[0]).map(k => ({ wch: Math.max(10, k.length + 2) }));
+            XLSX.utils.book_append_sheet(wb, wsClass, 'Theo lớp');
+        }
 
         // Tải file
         const fileName = `${examTitle.replace(/[^a-zA-Z0-9À-ỹ ]/g, '_')}_${new Date().toLocaleDateString('vi-VN').replace(/\//g, '-')}.xlsx`;

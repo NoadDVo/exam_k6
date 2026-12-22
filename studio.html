@@ -1006,6 +1006,18 @@
                             <option value="">-- Chọn đề thi --</option>
                         </select>
                     </div>
+                    <div class="flex flex-wrap items-center gap-3">
+                        <label for="statsClassSelect" class="font-typewriter text-xs font-black uppercase text-black">Lớp:</label>
+                        <select id="statsClassSelect" onchange="renderStats(statsExamSelect.value)" class="neo-select font-bold text-sm min-w-[150px]">
+                            <option value="">Tất cả các lớp</option>
+                        </select>
+                        <label for="statsCountSelect" class="font-typewriter text-xs font-black uppercase text-black">Tính điểm:</label>
+                        <select id="statsCountSelect" onchange="renderStats(statsExamSelect.value)" class="neo-select font-bold text-sm" title="Một em làm nhiều lần thì lấy lần nào">
+                            <option value="best">Lần cao nhất mỗi em</option>
+                            <option value="last">Lần cuối mỗi em</option>
+                            <option value="all">Mọi lần nộp</option>
+                        </select>
+                    </div>
                     <button onclick="exportResultsExcel()" class="neo-btn neo-btn-mint">
                         <i data-lucide="download" class="w-4 h-4"></i> Xuất File Excel
                     </button>
@@ -1048,12 +1060,26 @@
                     <div id="notStartedBody" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
                 </div>
 
+                <!-- THỐNG KÊ THEO LỚP -->
+                <div id="classSummary" class="hidden space-y-3">
+                    <h3 class="font-typewriter font-black text-black text-sm uppercase tracking-wider flex items-center gap-2">
+                        <i data-lucide="school" class="w-4 h-4"></i> Thống kê theo lớp
+                        <span class="normal-case font-sans text-xs font-bold text-neutral-500 tracking-normal">(bấm vào một lớp để xem riêng)</span>
+                    </h3>
+                    <div class="overflow-x-auto">
+                        <table class="neo-table">
+                            <thead><tr><th>Lớp</th><th>Số em</th><th>Điểm TB</th><th>Cao / Thấp</th><th>Dưới 5</th><th>5 – dưới 6,5</th><th>6,5 – dưới 8</th><th>8 – 10</th><th>Đạt (≥5)</th></tr></thead>
+                            <tbody id="classSummaryBody"></tbody>
+                        </table>
+                    </div>
+                </div>
+
                 <!-- TABLE + CHART -->
                 <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
                     <div class="lg:col-span-2 space-y-3">
                         <div class="flex items-center justify-between">
                             <h3 class="font-typewriter font-black text-black text-sm uppercase tracking-wider flex items-center gap-2">
-                                <i data-lucide="list-ordered" class="w-4 h-4"></i> Chi tiết bài nộp học sinh
+                                <i data-lucide="list-ordered" class="w-4 h-4"></i> Chi tiết bài nộp <span id="resultsScope" class="normal-case"></span>
                             </h3>
                         </div>
                         <div class="overflow-x-auto">
@@ -1062,6 +1088,7 @@
                                     <tr>
                                         <th>Học sinh</th>
                                         <th>Lớp</th>
+                                        <th>Lần</th>
                                         <th>Điểm</th>
                                         <th>Đúng / Tổng</th>
                                         <th>Nộp lúc</th>
@@ -1071,7 +1098,7 @@
                                 </thead>
                                 <tbody id="resultsTableBody">
                                     <tr>
-                                        <td colspan="7" class="py-8 text-center text-neutral-500 italic">
+                                        <td colspan="8" class="py-8 text-center text-neutral-500 italic">
                                             Chọn đề thi để xem danh sách kết quả
                                         </td>
                                     </tr>
@@ -1083,20 +1110,16 @@
                     <div class="neo-card p-5 flex flex-col justify-between">
                         <div>
                             <h3 class="font-typewriter font-black text-black uppercase text-xs tracking-wider mb-4 flex items-center gap-2">
-                                <i data-lucide="bar-chart-2" class="w-4 h-4"></i> Phổ phân bố điểm
+                                <i data-lucide="bar-chart-2" class="w-4 h-4"></i> Phổ điểm <span id="gradeChartScope" class="normal-case"></span>
                             </h3>
-                            <div id="gradeChart" class="h-48 flex items-end gap-2 border-b-2 border-l-2 border-black p-2 bg-amber-50/40 rounded-bl-lg">
+                            <div id="gradeChart" class="h-48 flex items-end gap-1 border-b-2 border-l-2 border-black p-2 bg-amber-50/40 rounded-bl-lg">
                                 <!-- Bars rendered by JS -->
                             </div>
-                            <div class="flex justify-between text-[10px] font-typewriter font-bold text-neutral-600 mt-2 px-1">
-                                <span>Yếu (&lt;5)</span>
-                                <span>TB (5-7)</span>
-                                <span>Khá (7-9)</span>
-                                <span>Giỏi (≥9)</span>
-                            </div>
+                            <div id="gradeChartLabels" class="flex gap-1 text-[10px] font-typewriter font-bold text-neutral-600 mt-1 px-2"></div>
+                            <div id="gradeBands" class="mt-3 space-y-1 text-[11px] font-bold"></div>
                         </div>
                         <div class="mt-4 pt-3 border-t-2 border-black/10 text-[11px] font-bold text-neutral-500 text-center">
-                            Thống kê cập nhật tự động theo từng bài nộp
+                            Cột là số bài theo điểm: 0 đến dưới 1, 1 đến dưới 2, ..., 9 đến dưới 10, và điểm 10
                         </div>
                     </div>
                 </div>
@@ -3120,6 +3143,7 @@
                 if (!data || document.getElementById('statsExamSelect').value !== examCode) return;
                 Storage.setServerSubmissions(data.submissions);
                 renderOpenAttempts(data.open);
+                statsAssignedClasses = data.classes || [];
                 renderNotStarted(data.classes || [], data.submissions, data.open);
             }
             renderStats(examCode);
@@ -3163,18 +3187,128 @@
             }
         }
 
-        function renderStats(examCode) {
-            const submissions = Storage.Submissions.getByExam(examCode);
+        // ============================================================
+        // THỐNG KÊ THEO LỚP VÀ PHỔ ĐIỂM
+        // ============================================================
+        const SCORE_BANDS = [
+            { label: 'Dưới 5', test: s => s < 5, color: '#EF4444' },
+            { label: '5 đến dưới 6,5', test: s => s >= 5 && s < 6.5, color: '#F59E0B' },
+            { label: '6,5 đến dưới 8', test: s => s >= 6.5 && s < 8, color: '#3B82F6' },
+            { label: '8 đến 10', test: s => s >= 8, color: '#10B981' }
+        ];
+        const viCompare = (a, b) => String(a || '').localeCompare(String(b || ''), 'vi', { sensitivity: 'base', numeric: true });
+        const givenName = (name) => String(name || '').trim().split(/\s+/).pop();
+        const studentKey = (s) => s.studentId || `${String(s.studentName || '').trim().toLowerCase()}|${String(s.studentClass || '').trim().toLowerCase()}`;
+        const fmtScore = (n) => (Math.round(n * 100) / 100).toLocaleString('vi-VN');
+        const fmtPct = (n, total) => total ? `${Math.round(n / total * 100)}%` : '0%';
 
-            document.getElementById('statTotal').textContent = submissions.length;
+        /** Mỗi em có thể làm nhiều lần: chọn tính mọi lần, lần điểm cao nhất hoặc lần cuối */
+        function pickPerStudent(list, how) {
+            const groups = new Map();
+            for (const s of list) {
+                const key = studentKey(s);
+                if (!groups.has(key)) groups.set(key, []);
+                groups.get(key).push(s);
+            }
+            const out = [];
+            for (const group of groups.values()) {
+                group.sort((a, b) => Date.parse(a.submittedAt || 0) - Date.parse(b.submittedAt || 0));
+                const tag = (s, i) => ({ ...s, attemptNo: i + 1, attempts: group.length });
+                if (how === 'all') group.forEach((s, i) => out.push(tag(s, i)));
+                else if (how === 'last') out.push(tag(group[group.length - 1], group.length - 1));
+                else {
+                    let best = 0;
+                    group.forEach((s, i) => { if ((s.score ?? -1) >= (group[best].score ?? -1)) best = i; });
+                    out.push(tag(group[best], best));
+                }
+            }
+            return out;
+        }
+
+        /** Xếp theo lớp, rồi theo tên (như sổ điểm), rồi họ đệm */
+        const sortForClassBook = (list) => [...list].sort((a, b) =>
+            viCompare(a.studentClass, b.studentClass) || viCompare(givenName(a.studentName), givenName(b.studentName)) ||
+            viCompare(a.studentName, b.studentName) || (a.attemptNo || 0) - (b.attemptNo || 0));
+
+        function summarize(list) {
+            const scores = list.map(s => s.score).filter(s => s != null && !Number.isNaN(s));
+            const n = scores.length;
+            return {
+                n, students: new Set(list.map(studentKey)).size,
+                avg: n ? scores.reduce((a, b) => a + b, 0) / n : 0,
+                max: n ? Math.max(...scores) : 0, min: n ? Math.min(...scores) : 0,
+                pass: scores.filter(s => s >= 5).length,
+                bands: SCORE_BANDS.map(b => scores.filter(b.test).length),
+                scores
+            };
+        }
+
+        let statsAssignedClasses = [];
+
+        function fillStatsClassFilter(list) {
+            const select = document.getElementById('statsClassSelect');
+            const names = [...new Set([...statsAssignedClasses.map(c => c.name), ...list.map(s => s.studentClass || '')].filter(Boolean))].sort(viCompare);
+            const keep = select.value;
+            select.innerHTML = '<option value="">Tất cả các lớp</option>' + names.map(n => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join('');
+            select.value = names.includes(keep) ? keep : '';
+        }
+
+        function setStatsClass(name) {
+            const select = document.getElementById('statsClassSelect');
+            select.value = select.value === name ? '' : name;
+            renderStats(document.getElementById('statsExamSelect').value);
+            document.getElementById('resultsTable')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+
+        /** Bảng so sánh các lớp: số bài, điểm trung bình, phổ điểm theo mức */
+        function renderClassSummary(chosen, selected) {
+            const box = document.getElementById('classSummary');
+            const byClass = new Map();
+            for (const s of chosen) {
+                const name = s.studentClass || '(Không rõ lớp)';
+                if (!byClass.has(name)) byClass.set(name, []);
+                byClass.get(name).push(s);
+            }
+            for (const c of statsAssignedClasses) if (!byClass.has(c.name)) byClass.set(c.name, []);
+            box.classList.toggle('hidden', !chosen.length);
+            if (!chosen.length) return [];
+            const rows = [...byClass.entries()].sort((a, b) => viCompare(a[0], b[0])).map(([name, list]) => ({ name, ...summarize(list) }));
+            const total = { name: 'Tất cả', ...summarize(chosen) };
+            const cell = (count, n) => `<td class="font-mono">${count}<span class="text-[11px] text-neutral-500"> (${fmtPct(count, n)})</span></td>`;
+            const line = (r, isTotal) => `
+                <tr class="${isTotal ? 'font-black bg-amber-50' : 'cursor-pointer hover:bg-amber-50'} ${!isTotal && r.name === selected ? 'bg-amber-100' : ''}"
+                    ${isTotal ? '' : `data-class="${escapeHtml(r.name)}" onclick="setStatsClass(this.dataset.class)" title="Bấm để xem riêng lớp này"`}>
+                    <td class="font-bold text-black whitespace-nowrap">${escapeHtml(r.name)}</td>
+                    <td class="font-mono">${r.students}</td>
+                    <td class="font-mono font-black">${r.n ? fmtScore(r.avg) : '-'}</td>
+                    <td class="font-mono">${r.n ? `${fmtScore(r.max)} / ${fmtScore(r.min)}` : '-'}</td>
+                    ${r.bands.map(c => cell(c, r.n)).join('')}
+                    <td class="font-mono font-black">${fmtPct(r.pass, r.n)}</td>
+                </tr>`;
+            document.getElementById('classSummaryBody').innerHTML = rows.map(r => line(r, false)).join('') + (rows.length > 1 ? line(total, true) : '');
+            return rows;
+        }
+
+        function renderStats(examCode) {
+            const all = Storage.Submissions.getByExam(examCode);
+            fillStatsClassFilter(all);
+            const selected = document.getElementById('statsClassSelect').value;
+            const how = document.getElementById('statsCountSelect').value;
+            const chosen = pickPerStudent(all, how);
+            renderClassSummary(chosen, selected);
+            const submissions = selected ? chosen.filter(s => (s.studentClass || '') === selected) : chosen;
+            const scope = selected ? `lớp ${selected}` : 'tất cả các lớp';
+            document.getElementById('resultsScope').textContent = `(${scope})`;
+            document.getElementById('gradeChartScope').textContent = `(${scope})`;
+
+            document.getElementById('statTotal').textContent = how === 'all' ? submissions.length : `${submissions.length} em`;
 
             if (submissions.length) {
-                const scores = submissions.map(s => s.score).filter(s => s != null);
-                const avg = (scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(1);
+                const sum = summarize(submissions);
+                const avg = fmtScore(sum.avg);
                 document.getElementById('statAvg').textContent = avg;
-                document.getElementById('statRange').textContent = `${Math.max(...scores)} / ${Math.min(...scores)}`;
-                const pass = scores.filter(s => s >= 5).length;
-                const passPercent = `${((pass / scores.length) * 100).toFixed(0)}%`;
+                document.getElementById('statRange').textContent = `${fmtScore(sum.max)} / ${fmtScore(sum.min)}`;
+                const passPercent = fmtPct(sum.pass, sum.n);
                 document.getElementById('statPassRate').textContent = passPercent;
 
                 const statAvgHero = document.getElementById('statAvgHero');
@@ -3182,16 +3316,27 @@
                 const statPassRateHero = document.getElementById('statPassRateHero');
                 if (statPassRateHero) statPassRateHero.textContent = passPercent;
 
-                // Table
+                // Bảng chi tiết: theo lớp, trong lớp xếp theo tên
+                const sorted = sortForClassBook(submissions);
+                const showHeaders = !selected && new Set(sorted.map(s => s.studentClass || '')).size > 1;
+                let lastClass = null;
                 const tbody = document.getElementById('resultsTableBody');
-                tbody.innerHTML = submissions.map(s => {
+                tbody.innerHTML = sorted.map(s => {
                     const d = s.submittedAt ? new Date(s.submittedAt) : null;
                     const timeStr = d ? d.toLocaleTimeString('vi-VN') : '--:--:--';
                     const dateStr = d ? d.toLocaleDateString('vi-VN') : '';
-                    return `
+                    let header = '';
+                    if (showHeaders && s.studentClass !== lastClass) {
+                        lastClass = s.studentClass;
+                        const c = summarize(sorted.filter(x => x.studentClass === s.studentClass));
+                        header = `<tr class="bg-amber-100"><td colspan="8" class="font-black text-black">Lớp ${escapeHtml(s.studentClass || '(không rõ)')} · ${c.students} em · Điểm TB ${fmtScore(c.avg)}</td></tr>`;
+                    }
+                    const attemptText = how === 'all' ? `${s.attemptNo}/${s.attempts}` : (s.attempts > 1 ? `lần ${s.attemptNo}/${s.attempts}` : '1');
+                    return header + `
                     <tr>
                         <td class="font-bold text-black">${escapeHtml(s.studentName)}${s.isTimeOut ? ' <span class="text-xs text-neutral-500">(hết giờ)</span>' : ''}</td>
                         <td class="font-mono text-neutral-600">${escapeHtml(s.studentClass || '-')}</td>
+                        <td class="font-mono text-xs whitespace-nowrap">${attemptText}</td>
                         <td><span class="neo-badge ${s.score >= 5 ? 'neo-badge-mint' : 'neo-badge-pink'} font-typewriter text-sm font-black">${s.score}</span></td>
                         <td class="font-mono font-bold">${s.correctCount || 0}/${s.totalCount || 0}</td>
                         <td class="font-mono text-xs whitespace-nowrap">
@@ -3206,17 +3351,17 @@
                     </tr>
                 `}).join('');
 
-                // Chart
-                renderGradeChart(scores);
+                renderGradeChart(sum.scores);
             } else {
-                document.getElementById('statAvg').textContent = '0.0';
+                document.getElementById('statAvg').textContent = '0';
                 document.getElementById('statRange').textContent = '0 / 0';
                 document.getElementById('statPassRate').textContent = '0%';
                 const statAvgHero = document.getElementById('statAvgHero');
-                if (statAvgHero) statAvgHero.textContent = '0.0';
+                if (statAvgHero) statAvgHero.textContent = '0';
                 const statPassRateHero = document.getElementById('statPassRateHero');
                 if (statPassRateHero) statPassRateHero.textContent = '0%';
-                document.getElementById('resultsTableBody').innerHTML = '<tr><td colspan="7" class="py-8 text-center text-neutral-400 italic">Chưa có bài nộp nào cho đề thi này</td></tr>';
+                document.getElementById('resultsTableBody').innerHTML = `<tr><td colspan="8" class="py-8 text-center text-neutral-400 italic">Chưa có bài nộp nào${selected ? ` của lớp ${escapeHtml(selected)}` : ' cho đề thi này'}</td></tr>`;
+                renderGradeChart([]);
             }
         }
 
@@ -3447,31 +3592,43 @@
             showToast(`Đã lưu điểm: ${sum.totalScore}/10`, 'success');
         }
 
+        /** Phổ điểm: 11 cột (0–1, 1–2, ..., 9–10, điểm 10) và số bài theo 4 mức */
         function renderGradeChart(scores) {
-            const buckets = [0, 0, 0, 0]; // Yếu, TB, Khá, Giỏi
-            scores.forEach(s => {
-                if (s < 5) buckets[0]++;
-                else if (s < 7) buckets[1]++;
-                else if (s < 9) buckets[2]++;
-                else buckets[3]++;
-            });
-            const max = Math.max(...buckets, 1);
-            const colors = ['#EF4444', '#F59E0B', '#3B82F6', '#10B981'];
-            const chart = document.getElementById('gradeChart');
-            chart.innerHTML = buckets.map((count, i) => `
-                <div class="flex flex-col items-center gap-1 flex-1">
-                    <span class="text-[10px] font-bold text-slate-500">${count}</span>
-                    <div style="height: ${(count / max * 100)}%; background: ${colors[i]}; min-height: 4px; width: 100%; border-radius: 6px 6px 0 0; transition: height 0.3s;"></div>
+            const bins = new Array(11).fill(0);
+            scores.forEach(s => { bins[Math.max(0, Math.min(10, Math.floor(s)))]++; });
+            const max = Math.max(...bins, 1);
+            const color = (i) => SCORE_BANDS.find(b => b.test(i === 10 ? 10 : i + 0.5)).color;
+            document.getElementById('gradeChart').innerHTML = bins.map((count, i) => `
+                <div class="flex flex-col items-center justify-end gap-1 flex-1 h-full" title="${i === 10 ? 'Điểm 10' : `Từ ${i} đến dưới ${i + 1}`}: ${count} bài">
+                    <span class="text-[10px] font-bold text-slate-600">${count || ''}</span>
+                    <div style="height: ${(count / max * 85)}%; background: ${color(i)}; min-height: ${count ? 4 : 1}px; width: 100%; border-radius: 4px 4px 0 0; transition: height 0.3s;"></div>
                 </div>
             `).join('');
+            document.getElementById('gradeChartLabels').innerHTML = bins.map((_, i) => `<span class="flex-1 text-center">${i}</span>`).join('');
+            const n = scores.length;
+            document.getElementById('gradeBands').innerHTML = SCORE_BANDS.map(b => {
+                const c = scores.filter(b.test).length;
+                return `<div class="flex items-center gap-2"><span class="inline-block w-3 h-3 rounded-sm border border-black" style="background:${b.color}"></span><span class="flex-1">${b.label}</span><span class="font-mono">${c} (${fmtPct(c, n)})</span></div>`;
+            }).join('');
         }
 
         function exportResultsExcel() {
             const examCode = document.getElementById('statsExamSelect').value;
             if (!examCode) return showToast('Chọn đề thi trước!', 'error');
-            const submissions = Storage.Submissions.getByExam(examCode);
+            // Xuất đúng như đang xem: lớp đang chọn và cách tính điểm đang chọn
+            const selected = document.getElementById('statsClassSelect').value;
+            const how = document.getElementById('statsCountSelect').value;
+            const chosen = pickPerStudent(Storage.Submissions.getByExam(examCode), how);
+            const submissions = sortForClassBook(selected ? chosen.filter(s => (s.studentClass || '') === selected) : chosen);
+            const byClass = [...new Set(submissions.map(s => s.studentClass || ''))].sort(viCompare).map(name => {
+                const r = summarize(submissions.filter(s => (s.studentClass || '') === name));
+                return {
+                    'Lớp': name, 'Số em': r.students, 'Số bài': r.n, 'Điểm TB': Math.round(r.avg * 100) / 100, 'Cao nhất': r.max, 'Thấp nhất': r.min,
+                    ...Object.fromEntries(SCORE_BANDS.map((b, i) => [b.label, r.bands[i]])), 'Đạt (≥5)': fmtPct(r.pass, r.n)
+                };
+            });
             const exam = Storage.Exams.getByCode(examCode);
-            Exporter.exportToExcel(submissions, exam?.config?.title || examCode);
+            Exporter.exportToExcel(submissions, `${exam?.config?.title || examCode}${selected ? ` ${selected}` : ''}`, byClass);
         }
 
         // ============================================================
