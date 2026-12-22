@@ -55,7 +55,7 @@ Ai có mã đề đều xem được họ tên trong các lớp đã gắn. Đó
 
 ## Ôn luyện
 
-Chọn **Chế độ ôn tập** khi tạo đề. Không giới hạn giờ, biết đúng sai sau từng câu, nộp xong làm lại được riêng các câu sai.
+Chọn **Chế độ ôn tập** khi tạo đề. Không giới hạn giờ. Học sinh làm như bài thi, nộp xong mới thấy điểm và đáp án, rồi làm lại được riêng các câu sai.
 
 ## LaTeX
 

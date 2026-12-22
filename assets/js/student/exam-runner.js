@@ -583,7 +583,7 @@ const ExamRunner = (() => {
   };
 
   // ============================================================
-  // ÔN LUYỆN: BIẾT ĐÚNG SAI NGAY, LÀM LẠI CÂU SAI
+  // ÔN LUYỆN: KHÔNG GIỚI HẠN GIỜ, NỘP XONG MỚI XEM ĐÁP ÁN, LÀM LẠI CÂU SAI
   // ============================================================
   let practice = null; // { attempt: {attemptId, token}, checked: {qId: kết quả}, exam: đề đầy đủ, redo: boolean }
 
@@ -599,6 +599,9 @@ const ExamRunner = (() => {
   const startPractice = () => {
     document.body.classList.add('practice-mode');
     document.getElementById('timerPill')?.classList.add('hidden');
+    // Lượt ôn tập chính: làm như bài thi (không giờ), nộp xong mới xem đáp án.
+    // Chỉ khi làm lại câu sai mới kiểm tra từng câu.
+    if (!practice?.redo) return;
     document.querySelectorAll('.question-block').forEach(block => {
       const bar = document.createElement('div');
       bar.className = 'practice-bar';
@@ -1261,7 +1264,7 @@ const ExamRunner = (() => {
 
     const bProgText = document.getElementById('bottomSubmitProgress');
     if (bProgText) bProgText.textContent = `Đã làm: ${answered}/${total} câu`;
-    if (practice) updatePracticeProgress();
+    if (practice?.redo) updatePracticeProgress();
   };
 
   /**

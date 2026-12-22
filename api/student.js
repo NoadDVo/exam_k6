@@ -172,6 +172,7 @@ module.exports = route({
     const attempt = await getAttempt(body);
     if (!attempt) throw new ApiError(403, 'taken_over', 'Bài này đã được mở ở máy khác hoặc đã bị giáo viên xóa.');
     if (attempt.mode !== 'practice') throw new ApiError(403, 'exam_mode', 'Đang thi nên không xem được đáp án.');
+    if (!attempt.submitted_at) throw new ApiError(403, 'not_submitted', 'Nộp bài xong mới xem được đáp án.');
     const row = await getExam(attempt.exam_code, 'data,images');
     const id = String(body.questionId ?? '');
     const question = row.data.questions.find(q => String(q.id) === id);
