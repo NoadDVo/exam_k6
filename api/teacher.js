@@ -238,12 +238,29 @@ module.exports = route({
     return { examCode: code };
   }),
 
-  updateExam: withTeacher(async ({ code, examMode, isActive, classIds }, me) => {
+  updateExam: withTeacher(async ({ code, examMode, isActive, classIds, settings }, me) => {
     const row = await ownExam(code, me, 'code,info,data');
     const patch = {};
+    if (settings && typeof settings === 'object') {
+      // Cài đặt đề: chỉ nhận các mục được phép sửa. Bài đang làm giữ giờ cũ; lượt làm mới theo cài đặt mới.
+      const s = settings, cfg = { ...row.data.config };
+      const num = (v, min, max, def) => Math.max(min, Math.min(max, Math.trunc(Number(v)) || def));
+      if (s.title !== undefined) cfg.title = cleanText(s.title, 200) || 'Đề thi';
+      if (s.subject !== undefined) cfg.subject = cleanText(s.subject, 60);
+      if (s.grade !== undefined) cfg.grade = cleanText(s.grade, 40);
+      if (s.teacher !== undefined) cfg.teacher = cleanText(s.teacher, 80);
+      if (s.duration !== undefined) cfg.duration = num(s.duration, 1, 600, 45);
+      if (s.practiceMinutes !== undefined) cfg.practiceMinutes = num(s.practiceMinutes, 0, 600, 0);
+      if (s.maxAttempts !== undefined) cfg.maxAttempts = num(s.maxAttempts, 0, 99, 0);
+      for (const k of ['showScore', 'showAnswers', 'shuffleQuestions']) if (typeof s[k] === 'boolean') cfg[k] = s[k];
+      if (s.examMode === 'exam' || s.examMode === 'practice') cfg.examMode = s.examMode;
+      const data = { ...row.data, config: cfg, examMode: cfg.examMode };
+      patch.data = data;
+      patch.info = toInfo(data);
+    }
     if (typeof isActive === 'boolean') patch.is_active = isActive;
     if (Array.isArray(classIds)) patch.class_ids = await cleanClassIds(classIds, me);
-    if (examMode === 'exam' || examMode === 'practice') {
+    if (!settings && (examMode === 'exam' || examMode === 'practice')) {
       patch.info = { ...row.info, examMode };
       patch.data = { ...row.data, examMode, config: { ...row.data.config, examMode } };
     }

@@ -628,6 +628,10 @@
                     <button type="button" onclick="document.getElementById('folderInput').click()" class="neo-btn neo-btn-sm neo-btn-white w-full mt-2" title="Chọn thư mục chứa file .tex và các hình">
                         <i data-lucide="folder-up" class="w-3.5 h-3.5"></i> Tải cả thư mục
                     </button>
+                    <div id="editingBanner" class="hidden mt-2 p-2.5 rounded-xl border-2 border-black bg-amber-100 text-xs font-bold text-black">
+                        Đang sửa đề <span id="editingCode" class="font-mono font-black"></span>. Sửa xong bấm <b>Tạo Đề</b>, giữ nguyên mã để lưu đè.
+                        <button type="button" onclick="cancelEditing()" class="underline ml-1">Thôi sửa</button>
+                    </div>
                     <input type="file" id="folderInput" class="hidden" webkitdirectory multiple onchange="handleFolderSelect(this)">
                     <div id="parseStatus" class="hidden"></div>
                 </div>
@@ -1135,6 +1139,49 @@
     <!-- ====================================================
          MODAL: TẠO ĐỀ THI ONLINE (NEO-BRUTALIST)
     ==================================================== -->
+    <div id="settingsModal" class="modal-overlay hidden">
+        <div class="neo-modal-card">
+            <div class="neo-modal-header"><h3 id="setModalTitle" class="font-typewriter text-lg font-black text-black uppercase">Cài đặt đề</h3></div>
+            <div class="p-6 space-y-3 max-h-[75vh] overflow-y-auto">
+                <div>
+                    <label for="setTitle" class="text-xs font-black text-black block mb-1">Tên đề</label>
+                    <input type="text" id="setTitle" class="neo-input" maxlength="200" autocomplete="off">
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div><label for="setSubject" class="text-xs font-black text-black block mb-1">Môn</label><input type="text" id="setSubject" class="neo-input" maxlength="60" autocomplete="off"></div>
+                    <div><label for="setGrade" class="text-xs font-black text-black block mb-1">Khối / lớp</label><input type="text" id="setGrade" class="neo-input" maxlength="40" autocomplete="off"></div>
+                    <div><label for="setTeacher" class="text-xs font-black text-black block mb-1">GV phụ trách</label><input type="text" id="setTeacher" class="neo-input" maxlength="80" autocomplete="off"></div>
+                </div>
+                <div>
+                    <label for="setMode" class="text-xs font-black text-black block mb-1">Chế độ</label>
+                    <select id="setMode" class="neo-select" onchange="toggleSettingsMode()">
+                        <option value="exam">🏆 Chế độ thi</option>
+                        <option value="practice">📖 Chế độ ôn tập</option>
+                    </select>
+                </div>
+                <div id="setExamBox" class="grid grid-cols-2 gap-3">
+                    <div><label for="setDuration" class="text-xs font-black text-black block mb-1">Thời gian thi (phút)</label><input type="number" id="setDuration" min="1" max="600" class="neo-input"></div>
+                    <div><label for="setAttempts" class="text-xs font-black text-black block mb-1">Số lần thi tối đa (0 = không giới hạn)</label><input type="number" id="setAttempts" min="0" max="99" class="neo-input"></div>
+                </div>
+                <div id="setPracticeBox" class="hidden">
+                    <label for="setPracticeMinutes" class="text-xs font-black text-black block mb-1">Thời gian ôn tập (phút, 0 = không giới hạn)</label>
+                    <input type="number" id="setPracticeMinutes" min="0" max="600" class="neo-input">
+                </div>
+                <div class="space-y-1.5 text-sm font-bold">
+                    <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="setShowScore" class="w-4 h-4 accent-black"> Cho học sinh xem điểm sau khi nộp</label>
+                    <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="setShowAnswers" class="w-4 h-4 accent-black"> Cho học sinh xem đáp án và lời giải sau khi nộp</label>
+                    <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="setShuffle" class="w-4 h-4 accent-black"> Trộn thứ tự câu hỏi</label>
+                    <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="setActive" class="w-4 h-4 accent-black"> Phòng đang mở (bỏ tích để không cho học sinh mới vào)</label>
+                </div>
+                <p class="text-xs font-bold text-neutral-600">Bài đang làm dở giữ nguyên thời gian cũ. Lượt làm mới dùng cài đặt mới. Số lần làm của đề có gắn lớp tính theo lớp (tab Lớp). Muốn sửa câu hỏi, dùng nút "Sửa nội dung".</p>
+                <div class="flex justify-end gap-2">
+                    <button type="button" onclick="closeSettingsModal()" class="neo-btn neo-btn-white neo-btn-sm">Hủy</button>
+                    <button type="button" id="setSaveBtn" onclick="saveSettings()" class="neo-btn neo-btn-mint neo-btn-sm">Lưu cài đặt</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <div id="passwordModal" class="modal-overlay hidden">
         <div class="neo-modal-card">
             <div class="neo-modal-header"><h3 class="font-typewriter text-lg font-black text-black uppercase">Tài khoản</h3></div>
@@ -2260,6 +2307,7 @@
                 document.getElementById('texFileName').textContent = '';
                 folder = null;
                 Object.keys(folderImages).forEach(k => delete folderImages[k]);
+                cancelEditing();
                 document.getElementById('texDropZone').classList.remove('success');
             }
         }
@@ -2683,6 +2731,8 @@
             populateShuffleSectionsList();
             toggleShuffleSectionsUI();
 
+            applyEditingToCreateModal();
+
             // Kiểm tra có data không
             const hasData = currentParsedExam && currentParsedExam.questions?.length > 0;
             document.getElementById('noDataWarning').classList.toggle('hidden', hasData);
@@ -2904,9 +2954,13 @@
             if (Storage.isServer()) {
                 const exam = Storage.Exams.build(currentParsedExam, config);
                 for (const key of ['warnings', 'tikz', 'tikzPreamble']) delete exam[key]; // chỉ dùng khi soạn
+                // Lưu bản LaTeX để sau này mở lại sửa được (học sinh không nhận được phần này)
+                const source = document.getElementById('latexInput').value;
+                if (source.length <= 300000) exam.sourceTex = source;
+                const editingSame = editingExam?.code === config.examCode;
                 let saved = null;
                 try {
-                    saved = await Api.teacher('saveExam', { exam, classIds: checkedClasses('cfgClass') });
+                    saved = await Api.teacher('saveExam', { exam, overwrite: editingSame, classIds: checkedClasses('cfgClass') });
                 } catch (err) {
                     if (err.code !== 'exists') {
                         showToast(err.message, 'error');
@@ -2916,10 +2970,12 @@
                     saved = await callServer('saveExam', { exam, overwrite: true, classIds: checkedClasses('cfgClass') });
                 }
                 if (!saved) return;
+                if (editingSame) cancelEditing();
                 result = { success: true, examCode: saved.examCode, exam: { ...exam, createdAt: new Date().toISOString() } };
             } else {
                 const existing = Storage.Exams.getAll()[config.examCode];
                 if (existing && !confirm(`Đã có đề mang mã ${config.examCode}. Ghi đè đề cũ?`)) return;
+                currentParsedExam.sourceTex = document.getElementById('latexInput').value;
                 result = Storage.Exams.save(currentParsedExam, config);
                 if (!result.success) {
                     showToast('Chưa lưu được đề: bộ nhớ trình duyệt đã đầy! Hãy xóa bớt đề hoặc ảnh cũ.', 'error');
@@ -3095,7 +3151,7 @@
                             ${cfg.teacher ? `<span class="neo-badge neo-badge-mint text-[10px] py-0.5 px-2 font-bold flex items-center gap-1" title="Giáo viên phụ trách (chỉ GV nhìn thấy)"><i data-lucide="user-check" class="w-3 h-3"></i>GV: ${cfg.teacher}</span>` : ''}
                         </div>
                         <div class="flex items-center gap-3 mt-3 pt-3 border-t-2 border-black/10 text-xs font-bold text-neutral-700">
-                            <span><i data-lucide="clock" class="w-3.5 h-3.5 inline"></i> ${cfg.duration || 45} phút</span>
+                            <span><i data-lucide="clock" class="w-3.5 h-3.5 inline"></i> ${isPractice ? (cfg.practiceMinutes ? `${cfg.practiceMinutes} phút` : 'Không giới hạn') : `${cfg.duration || 45} phút`}</span>
                             <span><i data-lucide="list" class="w-3.5 h-3.5 inline"></i> ${exam.questions?.length || 0} câu</span>
                             <span class="ml-auto font-mono text-[11px] flex items-center gap-1 text-neutral-600 font-bold" title="Thời gian tạo đề (Dành cho Giáo viên)"><i data-lucide="calendar" class="w-3.5 h-3.5 inline text-neutral-500"></i> ${formatDateTimeStudio(exam.createdAt || Date.now())}</span>
                         </div>
@@ -3114,9 +3170,153 @@
                             <i data-lucide="copy" class="w-3.5 h-3.5"></i> Chép
                         </button>
                     </div>
+                    <div class="grid grid-cols-2 gap-2 mt-2">
+                        <button onclick="openSettingsModal('${exam.examCode}')" class="neo-btn neo-btn-white neo-btn-sm text-center" title="Đổi tên đề, thời gian, chế độ, số lần làm, xem điểm và đáp án">
+                            <i data-lucide="settings" class="w-3.5 h-3.5"></i> Cài đặt
+                        </button>
+                        <button onclick="editExamContent('${exam.examCode}')" class="neo-btn neo-btn-white neo-btn-sm text-center" title="Mở nội dung đề trong khung soạn thảo để sửa câu hỏi">
+                            <i data-lucide="file-pen-line" class="w-3.5 h-3.5"></i> Sửa nội dung
+                        </button>
+                    </div>
                 </div>
             `}).join('');
             lucide.createIcons();
+        }
+
+        // ============================================================
+        // SỬA ĐỀ ĐÃ TẠO: CÀI ĐẶT VÀ NỘI DUNG
+        // ============================================================
+        let editingExam = null; // { code, config, classIds } khi đang sửa nội dung một đề cũ
+        let settingsExamCode = null;
+
+        const modeOf = (exam) => (exam?.config?.examMode || exam?.examMode) === 'practice' ? 'practice' : 'exam';
+
+        function openSettingsModal(code) {
+            const exam = Storage.Exams.get(code);
+            if (!exam) return showToast('Không tìm thấy đề thi!', 'error');
+            const cfg = exam.config || {};
+            settingsExamCode = code;
+            document.getElementById('setModalTitle').textContent = `Cài đặt đề ${code}`;
+            const val = (id, v) => { document.getElementById(id).value = v ?? ''; };
+            val('setTitle', cfg.title || exam.title || '');
+            val('setSubject', cfg.subject || 'Toán');
+            val('setGrade', cfg.grade || '');
+            val('setTeacher', cfg.teacher || '');
+            val('setMode', modeOf(exam));
+            val('setDuration', cfg.duration || 45);
+            val('setPracticeMinutes', cfg.practiceMinutes || 0);
+            val('setAttempts', cfg.maxAttempts ?? 1);
+            document.getElementById('setShowScore').checked = cfg.showScore !== false;
+            document.getElementById('setShowAnswers').checked = cfg.showAnswers !== false;
+            document.getElementById('setShuffle').checked = Boolean(cfg.shuffleQuestions);
+            document.getElementById('setActive').checked = exam.isActive !== false;
+            toggleSettingsMode();
+            document.getElementById('settingsModal').classList.remove('hidden');
+        }
+
+        function toggleSettingsMode() {
+            const practice = document.getElementById('setMode').value === 'practice';
+            document.getElementById('setExamBox').classList.toggle('hidden', practice);
+            document.getElementById('setPracticeBox').classList.toggle('hidden', !practice);
+        }
+
+        function closeSettingsModal() {
+            document.getElementById('settingsModal').classList.add('hidden');
+        }
+
+        async function saveSettings() {
+            const code = settingsExamCode;
+            const exam = Storage.Exams.get(code);
+            if (!exam) return;
+            const num = (id, min, max, def) => Math.max(min, Math.min(max, parseInt(document.getElementById(id).value, 10) || def));
+            const settings = {
+                title: document.getElementById('setTitle').value.trim() || 'Đề thi',
+                subject: document.getElementById('setSubject').value.trim(),
+                grade: document.getElementById('setGrade').value.trim(),
+                teacher: document.getElementById('setTeacher').value.trim(),
+                examMode: document.getElementById('setMode').value,
+                duration: num('setDuration', 1, 600, 45),
+                practiceMinutes: num('setPracticeMinutes', 0, 600, 0),
+                maxAttempts: num('setAttempts', 0, 99, 0),
+                showScore: document.getElementById('setShowScore').checked,
+                showAnswers: document.getElementById('setShowAnswers').checked,
+                shuffleQuestions: document.getElementById('setShuffle').checked
+            };
+            const isActive = document.getElementById('setActive').checked;
+            const btn = document.getElementById('setSaveBtn');
+            btn.disabled = true;
+            const ok = !Storage.isServer() || await callServer('updateExam', { code, settings, isActive });
+            btn.disabled = false;
+            if (!ok) return;
+            const config = { ...(exam.config || {}), ...settings };
+            Storage.Exams.update(code, { config, examMode: settings.examMode, isActive });
+            closeSettingsModal();
+            renderExamList();
+            showToast(`Đã lưu cài đặt đề ${code}`, 'success');
+        }
+
+        /** Mở lại nội dung đề trong khung soạn thảo để sửa, rồi lưu đè cùng mã */
+        async function editExamContent(code) {
+            const editor = document.getElementById('latexInput');
+            if (editor.value.trim() && !confirm('Khung soạn thảo đang có nội dung. Thay bằng nội dung đề ' + code + '?')) return;
+            const exam = await getFullExam(code);
+            if (!exam) return;
+            editingExam = { code, config: exam.config || {}, classIds: Storage.Exams.get(code)?.classIds || exam.classIds || [] };
+            folder = null;
+            Object.keys(folderImages).forEach(k => delete folderImages[k]);
+            Object.assign(folderImages, exam.images || {}); // giữ hình của đề cũ
+            switchView('studio');
+            showEditingBanner();
+            if (!exam.sourceTex) {
+                editor.value = '';
+                currentParsedExam = null;
+                updatePreview();
+                alert(`Đề ${code} được tạo trước khi có chức năng sửa nên chưa lưu bản LaTeX.\n\nHãy mở lại file .tex gốc (nút Tải file .tex hoặc Tải cả thư mục), sửa xong bấm "Tạo Đề". Mã ${code} và các cài đặt cũ đã được điền sẵn để lưu đè.`);
+                return;
+            }
+            processTexText(exam.sourceTex, `Đề ${code}`);
+            showToast(`Đã mở đề ${code}. Sửa xong bấm "Tạo Đề" để lưu đè.`, 'success');
+        }
+
+        function showEditingBanner() {
+            const box = document.getElementById('editingBanner');
+            box.classList.toggle('hidden', !editingExam);
+            if (editingExam) document.getElementById('editingCode').textContent = editingExam.code;
+        }
+
+        function cancelEditing() {
+            editingExam = null;
+            showEditingBanner();
+        }
+
+        /** Khi đang sửa đề cũ: điền sẵn mã, cài đặt và lớp của đề đó vào khung Tạo đề */
+        function applyEditingToCreateModal() {
+            if (!editingExam) return;
+            const cfg = editingExam.config;
+            const set = (id, v) => { const el = document.getElementById(id); if (el && v !== undefined && v !== null) el.value = v; };
+            set('cfgCode', editingExam.code);
+            set('cfgTitle', cfg.title);
+            set('cfgSubject', cfg.subject);
+            set('cfgGrade', cfg.grade);
+            set('cfgTeacher', cfg.teacher);
+            set('cfgAttempts', cfg.maxAttempts);
+            set('cfgLayoutStyle', cfg.layoutStyle);
+            set('cfgFont', cfg.fontClass);
+            set('cfgPaperStyle', cfg.paperStyle);
+            set('cfgPaperColor', cfg.paperColor);
+            document.getElementById('cfgShowScore').checked = cfg.showScore !== false;
+            document.getElementById('cfgShowAnswers').checked = cfg.showAnswers !== false;
+            document.getElementById('cfgShuffle').checked = Boolean(cfg.shuffleQuestions);
+            toggleShuffleSectionsUI();
+            const practice = cfg.examMode === 'practice';
+            examDurationValue = String(cfg.duration || 45);
+            practiceMinutesValue = String(cfg.practiceMinutes || 0);
+            document.getElementById('cfgExamMode').value = practice ? 'practice' : 'exam';
+            const box = document.getElementById('cfgDuration');
+            delete box.dataset.mode;
+            toggleModeFields();
+            box.value = practice ? practiceMinutesValue : examDurationValue;
+            document.getElementById('cfgClassList').innerHTML = classCheckboxes('cfgClass', editingExam.classIds);
         }
 
         async function toggleExamActive(examCode) {
