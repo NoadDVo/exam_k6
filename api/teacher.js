@@ -72,16 +72,17 @@ const cleanExam = (input, me) => {
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 const ownClass = async (id, me) => {
-  const [row] = UUID.test(String(id || '')) ? await rest('GET', 'classes', { id: `eq.${id}`, owner: `eq.${me.email}` }) : [];
-  if (!row) throw new ApiError(404, 'not_found', 'Không tìm thấy lớp này trong tài khoản của bạn.');
+  // Lớp dùng chung cho mọi giáo viên trong danh sách; cột owner chỉ ghi người tạo
+  const [row] = UUID.test(String(id || '')) ? await rest('GET', 'classes', { id: `eq.${id}` }) : [];
+  if (!row) throw new ApiError(404, 'not_found', 'Không tìm thấy lớp này.');
   return row;
 };
 
-/** Chỉ giữ những lớp thuộc về chính giáo viên này */
+/** Chỉ giữ những lớp có thật (lớp dùng chung cho mọi giáo viên) */
 const cleanClassIds = async (ids, me) => {
   const list = [...new Set(Array.isArray(ids) ? ids.map(String).filter(id => UUID.test(id)) : [])].slice(0, 50);
   if (!list.length) return [];
-  return (await rest('GET', 'classes', { owner: `eq.${me.email}`, id: `in.(${list.join(',')})`, select: 'id' })).map(c => c.id);
+  return (await rest('GET', 'classes', { id: `in.(${list.join(',')})`, select: 'id' })).map(c => c.id);
 };
 
 const cleanText = (v, max) => String(v ?? '').normalize('NFC').replace(/[\u0000-\u001f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
@@ -275,7 +276,7 @@ module.exports = route({
   }),
 
   listClasses: withTeacher(async (_, me) => ({
-    classes: await rest('GET', 'classes', { owner: `eq.${me.email}`, select: 'id,name,students,max_attempts', order: 'name.asc' })
+    classes: await rest('GET', 'classes', { select: 'id,name,students,max_attempts', order: 'name.asc' })
   })),
 
   saveClass: withTeacher(async ({ id, name, students, maxAttempts }, me) => {
@@ -283,6 +284,9 @@ module.exports = route({
     const title = cleanText(name, 20);
     if (!title) throw new ApiError(400, 'name', 'Vui lòng nhập tên lớp.');
     const old = id ? await ownClass(id, me) : null;
+    const same = (await rest('GET', 'classes', { select: 'id,name' }))
+      .find(c => c.id !== old?.id && c.name.toLowerCase() === title.toLowerCase());
+    if (same) throw new ApiError(409, 'class_exists', `Đã có lớp ${same.name}. Hãy mở lớp đó để sửa.`);
     const known = new Set((old?.students || []).map(s => s.id));
     const list = [];
     for (const s of Array.isArray(students) ? students.slice(0, 200) : []) {
@@ -299,8 +303,11 @@ module.exports = route({
 
   deleteClass: withTeacher(async ({ id }, me) => {
     const cls = await ownClass(id, me);
-    const used = (await rest('GET', 'exams', { owner: `eq.${me.email}`, select: 'code,class_ids' })).filter(e => e.class_ids.includes(cls.id));
-    if (used.length) throw new ApiError(409, 'in_use', `Lớp ${cls.name} đang gắn với đề ${used.map(e => e.code).join(', ')}. Hãy bỏ gắn lớp ở tab Đề Thi trước.`);
+    const used = (await rest('GET', 'exams', { select: 'code,owner,class_ids' })).filter(e => e.class_ids.includes(cls.id));
+    if (used.length) {
+      const others = used.some(e => e.owner !== me.email) ? ' Đề của giáo viên khác thì nhờ người đó bỏ gắn.' : '';
+      throw new ApiError(409, 'in_use', `Lớp ${cls.name} đang gắn với đề ${used.map(e => e.code).join(', ')}. Hãy bỏ gắn lớp ở tab Đề Thi trước.${others}`);
+    }
     await rest('DELETE', 'classes', { id: `eq.${cls.id}`, select: 'id' });
     return { ok: true };
   }),
