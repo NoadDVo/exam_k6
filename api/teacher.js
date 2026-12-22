@@ -184,6 +184,14 @@ module.exports = route({
 
   me: withTeacher(async (_, me) => ({ user: { email: me.email, name: me.name, role: 'teacher' } })),
 
+  /** Giáo viên tự đổi tên hiển thị */
+  updateName: withTeacher(async ({ name }, me) => {
+    const title = cleanText(name, 60);
+    if (!title) throw new ApiError(400, 'name', 'Vui lòng nhập tên hiển thị.');
+    await rest('PATCH', 'teachers', { email: `eq.${me.email}` }, { name: title });
+    return { user: { email: me.email, name: title, role: 'teacher' } };
+  }),
+
   /** Đang đăng nhập: nhập mật khẩu cũ để đổi sang mật khẩu mới */
   changePassword: withTeacher(async ({ oldPassword, password }, me) => {
     const p = newPassword(password);

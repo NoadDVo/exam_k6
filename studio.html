@@ -582,11 +582,11 @@
                 <i data-lucide="sparkles" class="w-3.5 h-3.5"></i> Tạo Đề
             </button>
             <div class="w-px h-6 bg-black/20 mx-1"></div>
-            <div class="flex items-center gap-2">
+            <div class="flex items-center gap-2 cursor-pointer" onclick="openPasswordModal()" title="Đổi tên hiển thị">
                 <div class="w-8 h-8 rounded-lg bg-white border-2 border-black flex items-center justify-center font-typewriter font-black text-xs text-black shadow-[2px_2px_0px_#000]" id="userAvatarBtn">?</div>
                 <span class="text-xs font-black text-black hidden lg:block" id="userNameDisplay">...</span>
             </div>
-            <button onclick="openPasswordModal()" class="neo-btn neo-btn-sm neo-btn-white" title="Đổi mật khẩu">
+            <button onclick="openPasswordModal()" class="neo-btn neo-btn-sm neo-btn-white" title="Tài khoản: đổi tên, đổi mật khẩu">
                 <i data-lucide="key-round" class="w-3.5 h-3.5"></i>
             </button>
             <button onclick="handleLogout()" class="neo-btn neo-btn-sm neo-btn-danger" title="Đăng xuất">
@@ -1137,9 +1137,19 @@
     ==================================================== -->
     <div id="passwordModal" class="modal-overlay hidden">
         <div class="neo-modal-card">
-            <div class="neo-modal-header"><h3 class="font-typewriter text-lg font-black text-black uppercase">Đổi mật khẩu</h3></div>
+            <div class="neo-modal-header"><h3 class="font-typewriter text-lg font-black text-black uppercase">Tài khoản</h3></div>
+            <div class="px-6 pt-6 space-y-2">
+                <label for="acctName" class="text-xs font-black text-black block">Tên hiển thị</label>
+                <div class="flex gap-2">
+                    <input type="text" id="acctName" class="neo-input" maxlength="60" autocomplete="off" placeholder="Ví dụ: Cô Phương Thảo"
+                        onkeydown="if(event.key==='Enter') saveDisplayName()">
+                    <button type="button" id="acctNameBtn" onclick="saveDisplayName()" class="neo-btn neo-btn-yellow neo-btn-sm whitespace-nowrap">Lưu tên</button>
+                </div>
+                <p class="text-xs font-bold text-neutral-600">Tên hiện ở góc trên Studio và điền sẵn vào ô "Giáo viên phụ trách" khi tạo đề.</p>
+                <h4 class="font-typewriter text-sm font-black text-black uppercase pt-3 border-t-2 border-black/10">Đổi mật khẩu</h4>
+            </div>
             <!-- Ô email ẩn để trình duyệt điền tài khoản vào đây, không điền nhầm vào ô tìm kiếm -->
-            <form class="p-6 space-y-4" onsubmit="savePassword(); return false;" autocomplete="on">
+            <form class="px-6 pb-6 pt-3 space-y-4" onsubmit="savePassword(); return false;" autocomplete="on">
                 <input type="email" id="pwUser" name="username" autocomplete="username" readonly hidden>
                 <div>
                     <label for="pwOld" class="text-xs font-black text-black block mb-1">Mật khẩu hiện tại</label>
@@ -1512,8 +1522,28 @@
             if (!Storage.isServer()) return showToast('Đổi mật khẩu cần máy chủ.', 'error');
             for (const id of ['pwOld', 'pwNew1', 'pwNew2']) document.getElementById(id).value = '';
             document.getElementById('pwUser').value = Storage.Auth.getCurrentUser()?.email || '';
+            document.getElementById('acctName').value = Storage.Auth.getCurrentUser()?.name || '';
             document.getElementById('passwordModal').classList.remove('hidden');
-            document.getElementById('pwOld').focus();
+            document.getElementById('acctName').focus();
+        }
+
+        function showUserName(user) {
+            document.getElementById('userNameDisplay').textContent = user.name || user.email;
+            document.getElementById('userAvatarBtn').textContent = (user.name || user.email || '?').charAt(0).toUpperCase();
+        }
+
+        async function saveDisplayName() {
+            const name = document.getElementById('acctName').value.trim();
+            if (!name) return showToast('Vui lòng nhập tên hiển thị.', 'error');
+            const btn = document.getElementById('acctNameBtn');
+            btn.disabled = true;
+            const data = await callServer('updateName', { name });
+            btn.disabled = false;
+            if (!data) return;
+            Storage.Auth.setServerUser(data.user);
+            showUserName(data.user);
+            document.getElementById('acctName').value = data.user.name;
+            showToast(`Đã đổi tên thành: ${data.user.name}`, 'success');
         }
 
         function closePasswordModal() {
@@ -1559,9 +1589,7 @@
             }
 
             // Hiển thị tên user
-            document.getElementById('userNameDisplay').textContent = user.name || user.email;
-            const initial = (user.name || user.email || '?').charAt(0).toUpperCase();
-            document.getElementById('userAvatarBtn').textContent = initial;
+            showUserName(user);
 
             // Load danh sách đề thi & hình ảnh
             await loadExamList();
